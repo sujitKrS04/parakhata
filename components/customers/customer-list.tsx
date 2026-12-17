@@ -63,9 +63,14 @@ export function CustomerListPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-title font-semibold text-ink">Customers</h1>
-        <p className="mt-1 text-body text-ink/70">Everyone who buys from the shop, and what each person owes.</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="font-display text-title font-semibold text-ink">Customers</h1>
+          <p className="mt-1 text-body text-ink/70">Everyone who buys from the shop, and what each person owes.</p>
+        </div>
+        <Button asChild variant="soft">
+          <Link href="/khata">Khata totals</Link>
+        </Button>
       </div>
 
       <div className="max-w-md">

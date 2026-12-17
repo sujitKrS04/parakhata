@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { animate, useReducedMotion } from "framer-motion";
 import { cn } from "@/components/utils";
 
@@ -17,7 +17,8 @@ export function formatPaise(paise: number): string {
 
 /**
  * Money display: paise in, rupees out, tabular numerals.
- * Counts up over 600ms; the animation is skipped under reduced motion.
+ * Counts up on mount and animates between values when paise changes
+ * (for example the due dropping after a payment). Skipped under reduced motion.
  */
 export function Money({
   paise,
@@ -31,12 +32,16 @@ export function Money({
   const reduceMotion = useReducedMotion();
   const animateValue = shouldAnimate && !reduceMotion;
   const [display, setDisplay] = useState(animateValue ? 0 : paise);
+  const previousRef = useRef(0);
 
   useEffect(() => {
     if (!animateValue) {
+      previousRef.current = paise;
       return;
     }
-    const controls = animate(0, paise, {
+    const from = previousRef.current;
+    previousRef.current = paise;
+    const controls = animate(from, paise, {
       duration: 0.6,
       ease: "easeOut",
       onUpdate: (v) => setDisplay(Math.round(v)),

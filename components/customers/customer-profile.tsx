@@ -3,21 +3,44 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { IconUserX } from "@tabler/icons-react";
+import { motion, useReducedMotion } from "framer-motion";
 import { ApiError, apiFetch } from "@/components/api";
-import { Badge } from "@/components/ui/badge";
+import { MemoryPoll } from "@/components/inbox/memory-poll";
+import { RecordPaymentDialog } from "@/components/payments/record-payment-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { LedgerHeader, LedgerRow } from "@/components/ui/ledger-row";
-import { Money } from "@/components/ui/money";
+import { Money, formatPaise } from "@/components/ui/money";
 import { StatusBadge } from "@/components/ui/status-badge";
-import type { CustomerProfile } from "@/lib/types";
+import { useToastManager } from "@/components/ui/toast";
+import type { CreatePaymentResponse, CustomerProfile } from "@/lib/types";
+
+/** Hand-stamped PAID mark. Rendered only from the server ledger due, never from typed input. */
+function PaidStamp() {
+  const reduceMotion = useReducedMotion();
+  return (
+    <motion.span
+      aria-label="Paid"
+      initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 1.5, rotate: -20 }}
+      animate={{ opacity: 1, scale: 1, rotate: -8 }}
+      transition={{ duration: reduceMotion ? 0 : 0.35, delay: reduceMotion ? 0 : 0.15, type: "spring", bounce: 0.3 }}
+      className="inline-block rounded-md border-[3px] border-primary-ink px-3 py-1 font-display text-label font-bold tracking-[0.2em] text-primary-ink"
+    >
+      PAID
+    </motion.span>
+  );
+}
 
 export function CustomerProfileView({ customerId }: { customerId: string }) {
   const [profile, setProfile] = useState<CustomerProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFoundCustomer, setNotFoundCustomer] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [paymentDialogOpen, setPaymentDialogOpen] = useState(false);
+  const [paymentKey, setPaymentKey] = useState<string | null>(null);
+  const [paymentEventId, setPaymentEventId] = useState<string | null>(null);
+  const toastManager = useToastManager();
 
   const loadProfile = useCallback(async () => {
     try {
@@ -115,6 +138,21 @@ export function CustomerProfileView({ customerId }: { customerId: string }) {
 
   const { customer, balance } = profile;
 
+  function openPaymentDialog() {
+    setPaymentKey(crypto.randomUUID());
+    setPaymentDialogOpen(true);
+  }
+
+  function handlePaymentSuccess(payment: CreatePaymentResponse) {
+    setPaymentEventId(`mem_${payment.paymentId}_snapshot`);
+    toastManager.add({
+      title: "Payment recorded",
+      description: `${formatPaise(payment.amountPaise)} received from ${customer.name}.`,
+      type: "success",
+    });
+    void loadProfile();
+  }
+
   return (
     <div className="space-y-6">
       <div>
@@ -137,7 +175,11 @@ export function CustomerProfileView({ customerId }: { customerId: string }) {
             </p>
           </div>
           <div className="text-right">
-            {balance.duePaise <= 0 ? <Badge tone="success">Paid up</Badge> : null}
+            {balance.duePaise <= 0 ? (
+              <PaidStamp />
+            ) : (
+              <Button onClick={openPaymentDialog}>Record payment</Button>
+            )}
             <p className="mt-1 text-caption tabular-nums text-ink/70">
               Orders <Money paise={balance.totalOrdersPaise} animate={false} /> · Paid{" "}
               <Money paise={balance.totalPaymentsPaise} animate={false} />
@@ -145,6 +187,19 @@ export function CustomerProfileView({ customerId }: { customerId: string }) {
           </div>
         </CardContent>
       </Card>
+
+      {paymentEventId ? (
+        <Card>
+          <CardContent className="space-y-2 p-4">
+            <h2 className="font-display text-heading font-semibold text-ink">Saving to memory</h2>
+            <MemoryPoll
+              key={paymentEventId}
+              memoryEventId={paymentEventId}
+              onSettled={() => void loadProfile()}
+            />
+          </CardContent>
+        </Card>
+      ) : null}
 
       <section aria-labelledby="ledger-heading">
         <h2 id="ledger-heading" className="font-display text-heading font-semibold text-ink">
@@ -281,6 +336,17 @@ export function CustomerProfileView({ customerId }: { customerId: string }) {
           </CardContent>
         </Card>
       </section>
+
+      {paymentKey ? (
+        <RecordPaymentDialog
+          key={paymentKey}
+          customer={{ id: customer.id, name: customer.name, duePaise: balance.duePaise }}
+          idempotencyKey={paymentKey}
+          open={paymentDialogOpen}
+          onOpenChange={setPaymentDialogOpen}
+          onSuccess={handlePaymentSuccess}
+        />
+      ) : null}
     </div>
   );
 }

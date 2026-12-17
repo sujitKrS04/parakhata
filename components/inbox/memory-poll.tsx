@@ -16,20 +16,30 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
  */
 export function MemoryPoll({
   memoryEventId,
+  onSettled,
 }: {
   memoryEventId: string;
+  /** Called once when polling reaches ready or failed. */
+  onSettled?: () => void;
 }) {
   const [event, setEvent] = useState<MemoryEvent | null>(null);
   const [cycle, setCycle] = useState(0);
   const [retrying, setRetrying] = useState(false);
   const [pollError, setPollError] = useState<string | null>(null);
   const cancelledRef = useRef(false);
+  const settledRef = useRef(false);
+  const onSettledRef = useRef(onSettled);
+
+  useEffect(() => {
+    onSettledRef.current = onSettled;
+  }, [onSettled]);
 
   useEffect(() => {
     cancelledRef.current = false;
     let attempt = 0;
 
     async function poll() {
+      settledRef.current = false;
       while (!cancelledRef.current) {
         const delay = BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)] ?? 3000;
         if (delay > 0) await sleep(delay);
@@ -42,7 +52,13 @@ export function MemoryPoll({
           if (cancelledRef.current) return;
           setEvent(next);
           setPollError(null);
-          if (next.status === "ready" || next.status === "failed") return;
+          if (next.status === "ready" || next.status === "failed") {
+            if (!settledRef.current) {
+              settledRef.current = true;
+              onSettledRef.current?.();
+            }
+            return;
+          }
         } catch {
           if (cancelledRef.current) return;
           setPollError("We could not check the save status. Try again.");
