@@ -1,4 +1,4 @@
-/** STUB: replace in Phase 2 (real shop auth against Turso). */
+/** Real logout (Phase 2A): clears the session cookie. */
 import { NextResponse, type NextRequest } from "next/server";
 import { clearSessionCookieHeader, getSessionShop } from "@/lib/session";
 import type { LogoutResponse } from "@/lib/types";
