@@ -14,7 +14,13 @@ async function ensureColumn(table: string, column: string, ddl: string): Promise
 }
 
 export async function runMigrations(): Promise<void> {
-  const schema = readFileSync(new URL("../db/schema.sql", import.meta.url), "utf8");
+  const rawSchema = readFileSync(new URL("../db/schema.sql", import.meta.url), "utf8");
+  // The promises idempotency index is created below, after ensureColumn adds
+  // the column on existing DBs; skip its line in the bulk schema run.
+  const schema = rawSchema.replace(
+    /^CREATE UNIQUE INDEX IF NOT EXISTS idx_promises_idempotency_key.*$/m,
+    "",
+  );
   await getDb().executeMultiple(schema);
   // Columns added after tables already exist in deployed DBs.
   await ensureColumn(
