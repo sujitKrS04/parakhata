@@ -1,27 +1,14 @@
 /**
- * STUB: replace in Phase 3 (memory_events from Turso).
- * Cycles pending -> syncing -> ready based on elapsed time since the first
- * call for an id (about 6 seconds total), so UI polling can be tested.
- * ?scenario=failed always returns status "failed".
+ * Real memory-event status (Phase 3): refreshes the row against Geniffy
+ * with one non-blocking status check, then returns the stored event.
+ * Never waits for learning.
  */
 import { NextResponse, type NextRequest } from "next/server";
+import { errorResponse, notFound } from "@/lib/http";
+import { getMemoryEventRow, refreshMemoryEvent, toMemoryEvent } from "@/lib/memory-sync";
 import { getSessionShop } from "@/lib/session";
-import type { MemoryEvent, MemoryEventStatus } from "@/lib/types";
 
-const firstSeenAt = new Map<string, number>();
-
-function statusFor(id: string, failed: boolean): MemoryEventStatus {
-  if (failed) return "failed";
-  const first = firstSeenAt.get(id);
-  if (first === undefined) {
-    firstSeenAt.set(id, Date.now());
-    return "pending";
-  }
-  const elapsed = Date.now() - first;
-  if (elapsed < 2000) return "pending";
-  if (elapsed < 6000) return "syncing";
-  return "ready";
-}
+export const maxDuration = 30;
 
 export async function GET(
   request: NextRequest,
@@ -29,25 +16,17 @@ export async function GET(
 ) {
   const shopId = getSessionShop(request);
   if (shopId instanceof NextResponse) return shopId;
-  void shopId; // single demo shop; Phase 3 scopes the query by session shop id.
 
   const { id } = await context.params;
-  const failed = request.nextUrl.searchParams.get("scenario") === "failed";
-  const status = statusFor(id, failed);
-  const now = new Date().toISOString();
-
-  const body: MemoryEvent = {
-    id,
-    customerId: "C001",
-    orderId: "ord_1",
-    status,
-    sourceId: `src_${id}`,
-    memoryId: status === "ready" ? 21001 : null,
-    attempts: 1,
-    lastError: failed ? "Stub learning failure" : null,
-    requestId: failed ? "stub-memfail-1" : null,
-    createdAt: "2026-12-17T10:00:00+05:30",
-    updatedAt: now,
-  };
-  return NextResponse.json(body);
+  try {
+    const row = await getMemoryEventRow(shopId, id);
+    if (!row) return notFound("Memory event not found");
+    const refreshed = await refreshMemoryEvent(shopId, row);
+    return NextResponse.json(toMemoryEvent(refreshed));
+  } catch (err) {
+    console.error(
+      `[memory-events] failed shop=${shopId} event=${id}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return errorResponse("server_error", "Could not load this memory event", 500);
+  }
 }

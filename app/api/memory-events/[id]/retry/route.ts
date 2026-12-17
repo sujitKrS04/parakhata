@@ -1,7 +1,19 @@
-/** STUB: replace in Phase 3 (retry the Geniffy save from Turso memory_events). */
-import { NextResponse, type NextRequest } from "next/server";
+/**
+ * Real retry (Phase 3): re-queues a failed/pending memory save without
+ * duplicating a save that already learned. Ready events are returned
+ * unchanged. The save itself runs in after().
+ */
+import { NextResponse, after, type NextRequest } from "next/server";
+import { getDb } from "@/lib/db";
+import { errorResponse, notFound } from "@/lib/http";
+import {
+  getMemoryEventRow,
+  processMemoryEvent,
+  toMemoryEvent,
+} from "@/lib/memory-sync";
 import { getSessionShop } from "@/lib/session";
-import type { MemoryEvent } from "@/lib/types";
+
+export const maxDuration = 120;
 
 export async function POST(
   request: NextRequest,
@@ -9,21 +21,36 @@ export async function POST(
 ) {
   const shopId = getSessionShop(request);
   if (shopId instanceof NextResponse) return shopId;
-  void shopId; // single demo shop; Phase 3 scopes the update by session shop id.
 
   const { id } = await context.params;
-  const body: MemoryEvent = {
-    id,
-    customerId: "C001",
-    orderId: "ord_1",
-    status: "pending",
-    sourceId: `src_${id}`,
-    memoryId: null,
-    attempts: 2,
-    lastError: null,
-    requestId: null,
-    createdAt: "2026-12-17T10:00:00+05:30",
-    updatedAt: new Date().toISOString(),
-  };
-  return NextResponse.json(body);
+  try {
+    const row = await getMemoryEventRow(shopId, id);
+    if (!row) return notFound("Memory event not found");
+    if (row.status === "ready") {
+      return NextResponse.json(toMemoryEvent(row));
+    }
+
+    await getDb().execute({
+      sql: "UPDATE memory_events SET status = 'pending', attempts = attempts + 1, last_error = NULL, request_id = NULL, updated_at = ? WHERE shop_id = ? AND id = ?",
+      args: [new Date().toISOString(), shopId, id],
+    });
+
+    after(async () => {
+      try {
+        await processMemoryEvent(shopId, id, { waitMs: 120_000 });
+      } catch (err) {
+        console.error(
+          `[memory-events retry] failed shop=${shopId} event=${id}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    });
+
+    const refreshed = await getMemoryEventRow(shopId, id);
+    return NextResponse.json(toMemoryEvent(refreshed ?? row));
+  } catch (err) {
+    console.error(
+      `[memory-events retry] failed shop=${shopId} event=${id}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return errorResponse("server_error", "Could not retry this memory save", 500);
+  }
 }
