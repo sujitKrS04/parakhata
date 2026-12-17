@@ -10,6 +10,7 @@ import { AiDraftError, draftReminderMessage } from "@/lib/ai";
 import { balanceFor } from "@/lib/calculations";
 import { query } from "@/lib/db";
 import { errorResponse, notFound } from "@/lib/http";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { getSessionShop } from "@/lib/session";
 import type { ReminderResponse } from "@/lib/types";
 
@@ -49,6 +50,11 @@ export async function GET(
     );
     const customer = customers[0];
     if (!customer) return notFound("Customer not found");
+
+    const rate = checkRateLimit(`reminder:${shopId}:${id}`);
+    if (!rate.allowed) {
+      return errorResponse("rate_limited", "Too many requests. Wait a moment and try again.", 429);
+    }
 
     const balance = await balanceFor(shopId, id);
     const duePaise = balance.duePaise;

@@ -16,7 +16,7 @@ import { processNewPaymentMemory, scheduleAfter } from "@/lib/memory-sync";
 import { getSessionShop } from "@/lib/session";
 import type { CreatePaymentResponse } from "@/lib/types";
 
-export const maxDuration = 120;
+export const maxDuration = 60;
 
 const schema = z.object({
   customerId: z.string().min(1),

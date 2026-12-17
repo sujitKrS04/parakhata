@@ -22,6 +22,7 @@ import { getDb, query } from "@/lib/db";
 import { errorResponse, notFound } from "@/lib/http";
 import { contextFor, recall } from "@/lib/memory";
 import { refreshCustomerMemoryEvents } from "@/lib/memory-sync";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { getSessionShop } from "@/lib/session";
 import type { DraftItem, DraftResponse, Product } from "@/lib/types";
 
@@ -83,6 +84,11 @@ export async function POST(request: NextRequest) {
     );
     const customer = customers[0];
     if (!customer) return notFound("Customer not found");
+
+    const rate = checkRateLimit(`drafts:${shopId}:${customerId}`);
+    if (!rate.allowed) {
+      return errorResponse("rate_limited", "Too many requests. Wait a moment and try again.", 429);
+    }
 
     const balance = await balanceFor(shopId, customerId);
     const ledger = { duePaise: balance.duePaise };

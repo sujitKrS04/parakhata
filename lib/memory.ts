@@ -188,8 +188,9 @@ export async function findMemoryBySource(
     }
     if (textIncludes) {
       const needle = textIncludes.toLowerCase();
-      const preferred = matches.find((m) => m.text.toLowerCase().includes(needle));
-      if (preferred) return preferred;
+      // No fallback to an arbitrary fact from this source: returning the
+      // wrong fact's id would make a later correct() target the wrong memory.
+      return matches.find((m) => m.text.toLowerCase().includes(needle)) ?? null;
     }
     return matches[0] ?? null;
   } catch (err) {

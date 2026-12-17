@@ -161,17 +161,30 @@ async function snapshotText(shopId: string, customerId: string): Promise<string>
   return `As of ${todayLocal()}, customer ${name} (${customerId}) owes Rs ${rs(due)}.`;
 }
 
-/** Find a snapshot row's learned memory id (source-matched where possible). */
-async function fillSnapshotMemoryId(shopId: string, row: MemoryEventRow): Promise<number | null> {
+/**
+ * Find a snapshot row's learned memory id (source-matched where possible).
+ * Learned facts can lag the source-status flip by seconds to minutes, so
+ * processing paths pass attempts > 1 to retry the by-source lookup.
+ */
+async function fillSnapshotMemoryId(
+  shopId: string,
+  row: MemoryEventRow,
+  attempts = 1,
+): Promise<number | null> {
   if (row.geniffy_memory_id !== null) return Number(row.geniffy_memory_id);
   if (!row.geniffy_source_id) return null;
-  const bySource = await findMemoryBySource(
-    shopId,
-    row.customer_id,
-    row.geniffy_source_id,
-    "Rs ",
-  ).catch(() => null);
-  if (bySource) return bySource.memoryId;
+  for (let attempt = 0; attempt < Math.max(1, attempts); attempt += 1) {
+    const bySource = await findMemoryBySource(
+      shopId,
+      row.customer_id,
+      row.geniffy_source_id,
+      "Rs ",
+    ).catch(() => null);
+    if (bySource) return bySource.memoryId;
+    if (attempt < attempts - 1) {
+      await new Promise((r) => setTimeout(r, 10_000));
+    }
+  }
   const due = (await balanceFor(shopId, row.customer_id)).duePaise;
   const dueText = rs(due);
   const date = row.created_at.slice(0, 10);
@@ -244,7 +257,7 @@ async function completeSnapshot(
   if (row.geniffy_source_id) {
     const status = await sourceStatus(shopId, customerId, row.geniffy_source_id);
     if (status === "learned") {
-      const memoryId = await fillSnapshotMemoryId(shopId, row).catch(() => null);
+      const memoryId = await fillSnapshotMemoryId(shopId, row, waitMs > 0 ? 6 : 1).catch(() => null);
       await updateRow(row.id, { status: "ready", geniffy_memory_id: memoryId });
       return (await getMemoryEventRow(shopId, row.id)) ?? row;
     }
@@ -259,7 +272,7 @@ async function completeSnapshot(
         timeoutMs: waitMs,
       });
       if (waited === "learned") {
-        const memoryId = await fillSnapshotMemoryId(shopId, row).catch(() => null);
+        const memoryId = await fillSnapshotMemoryId(shopId, row, 6).catch(() => null);
         await updateRow(row.id, { status: "ready", geniffy_memory_id: memoryId });
         return (await getMemoryEventRow(shopId, row.id)) ?? row;
       }
@@ -300,7 +313,7 @@ async function completeSnapshot(
   const waited = await waitForSource(shopId, customerId, sourceId, { timeoutMs: waitMs });
   const fresh = (await getMemoryEventRow(shopId, row.id)) ?? row;
   if (waited === "learned") {
-    const memoryId = await fillSnapshotMemoryId(shopId, fresh).catch(() => null);
+    const memoryId = await fillSnapshotMemoryId(shopId, fresh, 6).catch(() => null);
     await updateRow(row.id, { status: "ready", geniffy_memory_id: memoryId });
   } else if (waited === "failed") {
     await markFailed(row.id, "Geniffy source status: failed", null);
@@ -344,6 +357,31 @@ export async function refreshMemoryEvent(
   }
 }
 
+/**
+ * Bounded retry for failed events (max 3 attempts per event): rows still
+ * failed with attempts < 3 are reset to pending and re-processed in after().
+ * Processing itself increments attempts when it saves, so the bound holds.
+ * Returns how many events were re-queued.
+ */
+export async function scheduleFailedRetries(shopId: string, customerId: string): Promise<number> {
+  const rows = await query<MemoryEventRow>(
+    `SELECT ${COLUMNS} FROM memory_events
+     WHERE shop_id = ? AND customer_id = ? AND status = 'failed' ORDER BY created_at`,
+    [shopId, customerId],
+  );
+  let triggered = 0;
+  for (const row of rows) {
+    if (Number(row.attempts) >= 3) continue;
+    await updateRow(row.id, { status: "pending", last_error: null, request_id: null });
+    const eventId = row.id;
+    scheduleAfter(async () => {
+      await processMemoryEvent(shopId, eventId, { waitMs: 120_000 });
+    });
+    triggered += 1;
+  }
+  return triggered;
+}
+
 /** Refresh all pending/syncing events for a customer. Returns counts after refresh. */
 export async function refreshCustomerMemoryEvents(
   shopId: string,
@@ -356,6 +394,7 @@ export async function refreshCustomerMemoryEvents(
     [shopId, customerId],
   );
   await Promise.all(rows.map((r) => refreshMemoryEvent(shopId, r)));
+  await scheduleFailedRetries(shopId, customerId);
 
   const after = await query<MemoryEventRow>(
     `SELECT ${COLUMNS} FROM memory_events WHERE shop_id = ? AND customer_id = ? ORDER BY created_at`,

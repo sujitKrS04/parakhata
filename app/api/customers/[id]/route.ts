@@ -8,7 +8,12 @@ import { balanceFor, ledgerFor } from "@/lib/calculations";
 import { query } from "@/lib/db";
 import { errorResponse, notFound } from "@/lib/http";
 import { getSessionShop } from "@/lib/session";
-import { COLUMNS, toMemoryEvent, type MemoryEventRow } from "@/lib/memory-sync";
+import {
+  COLUMNS,
+  scheduleFailedRetries,
+  toMemoryEvent,
+  type MemoryEventRow,
+} from "@/lib/memory-sync";
 import type { CustomerProfile, Order, Payment, PromiseItem } from "@/lib/types";
 
 interface CustomerRow {
@@ -97,6 +102,16 @@ export async function GET(
       ),
     ]);
 
+    // Bounded retry for failed saves (max 3 attempts), triggered on load.
+    const triggered = await scheduleFailedRetries(shopId, id).catch(() => 0);
+    const finalMemoryEventRows =
+      triggered > 0
+        ? await query<MemoryEventRow>(
+            `SELECT ${COLUMNS} FROM memory_events WHERE shop_id = ? AND customer_id = ? ORDER BY created_at DESC`,
+            [shopId, id],
+          )
+        : memoryEventRows;
+
     const paidByOrder = new Map<string, number>();
     for (const p of paymentRows) {
       if (p.order_id) {
@@ -160,7 +175,7 @@ export async function GET(
           status: p.status as PromiseItem["status"],
         }),
       ),
-      memoryEvents: memoryEventRows.map(toMemoryEvent),
+      memoryEvents: finalMemoryEventRows.map(toMemoryEvent),
     };
     return NextResponse.json(body);
   } catch (err) {

@@ -12,7 +12,7 @@ import { processNewOrderMemory, scheduleAfter } from "@/lib/memory-sync";
 import { getSessionShop } from "@/lib/session";
 import type { ConfirmDraftResponse } from "@/lib/types";
 
-export const maxDuration = 120;
+export const maxDuration = 60;
 
 const schema = z.object({
   items: z
