@@ -166,6 +166,7 @@ export async function POST(request: NextRequest) {
       idempotencyKey,
       method: method ?? null,
       duplicate: false,
+      memoryEventId: snapshotEventId,
     };
     return NextResponse.json(body);
   } catch (err) {
