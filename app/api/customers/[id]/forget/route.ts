@@ -1,12 +1,15 @@
 /**
- * STUB: replace in Phase 3 (verify customer in Turso, then forgetCustomer
- * in lib/memory.ts for the session shop).
+ * Real forget (Phase 5): forgets the customer's Geniffy space and deletes
+ * their memory_events rows. Orders and payments (the ledger) stay.
  */
 import { NextResponse, type NextRequest } from "next/server";
-import { notFound } from "@/lib/http";
+import { getDb, query } from "@/lib/db";
+import { errorResponse, notFound } from "@/lib/http";
+import { forgetCustomer } from "@/lib/memory";
 import { getSessionShop } from "@/lib/session";
-import { getStubProfile } from "@/lib/stub-data";
 import type { ForgetCustomerResponse } from "@/lib/types";
+
+export const maxDuration = 60;
 
 export async function POST(
   request: NextRequest,
@@ -14,11 +17,27 @@ export async function POST(
 ) {
   const shopId = getSessionShop(request);
   if (shopId instanceof NextResponse) return shopId;
-  void shopId; // single demo shop; Phase 3 passes the session shop id to forgetCustomer.
 
   const { id } = await context.params;
-  if (!getStubProfile(id)) return notFound("Customer not found");
+  try {
+    const customers = await query<{ id: string }>(
+      "SELECT id FROM customers WHERE shop_id = ? AND id = ? LIMIT 1",
+      [shopId, id],
+    );
+    if (!customers[0]) return notFound("Customer not found");
 
-  const body: ForgetCustomerResponse = { customerId: id, forgotten: true };
-  return NextResponse.json(body);
+    await forgetCustomer(shopId, id);
+    await getDb().execute({
+      sql: "DELETE FROM memory_events WHERE shop_id = ? AND customer_id = ?",
+      args: [shopId, id],
+    });
+
+    const body: ForgetCustomerResponse = { customerId: id, forgotten: true };
+    return NextResponse.json(body);
+  } catch (err) {
+    console.error(
+      `[forget] failed shop=${shopId} customer=${id}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return errorResponse("server_error", "Could not forget this customer", 500);
+  }
 }

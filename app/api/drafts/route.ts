@@ -37,11 +37,24 @@ function requestIdOf(err: unknown): string | undefined {
   return typeof rid === "string" && rid.length > 0 ? rid : undefined;
 }
 
-function duePaiseInText(text: string): number | null {
-  const match = text.match(/due\s+Rs\s*([\d,]+(?:\.\d+)?)/i);
-  if (!match) return null;
-  const rupees = Number(match[1].replaceAll(",", ""));
-  return Number.isFinite(rupees) ? Math.round(rupees * 100) : null;
+/** All due amounts mentioned in recalled text, in order of appearance. */
+function dueAmountsInText(text: string): number[] {
+  const patterns = [
+    /due\s+Rs\s*([\d,]+(?:\.\d+)?)/gi,
+    /Rs\s*([\d,]+(?:\.\d+)?)\s+(?:is\s+)?(?:still\s+)?due\b/gi,
+    /(?:owes|owed|owing)\s+Rs\s*([\d,]+(?:\.\d+)?)/gi,
+  ];
+  const found: Array<{ index: number; paise: number }> = [];
+  for (const pattern of patterns) {
+    for (const match of text.matchAll(pattern)) {
+      const rupees = Number(match[1].replaceAll(",", ""));
+      if (Number.isFinite(rupees)) {
+        found.push({ index: match.index ?? 0, paise: Math.round(rupees * 100) });
+      }
+    }
+  }
+  found.sort((a, b) => a.index - b.index);
+  return [...new Set(found.map((f) => f.paise))];
 }
 
 function unitWord(packSize: string): string {
@@ -161,6 +174,7 @@ export async function POST(request: NextRequest) {
 
     // 3. Model extraction, then code-side verification and pricing.
     let draft: DraftResponse["draft"];
+    const warnings: string[] = [];
     try {
       const ai = await draftOrder({
         customerName: customer.name,
@@ -185,9 +199,8 @@ export async function POST(request: NextRequest) {
         );
       });
 
-      const briefingDue = duePaiseInText(briefingText);
-      const contextDue = duePaiseInText(contextText);
-      const recalledDue = contextDue ?? briefingDue;
+      const briefingDues = dueAmountsInText(briefingText);
+      const contextDues = dueAmountsInText(contextText);
 
       if (unverifiable.length > 0) {
         console.error(
@@ -216,11 +229,16 @@ export async function POST(request: NextRequest) {
 
         const clarifications: string[] = [];
         if (ai.clarification) clarifications.push(ai.clarification);
-        if (briefingDue !== null && contextDue !== null && briefingDue !== contextDue) {
-          clarifications.push("The memory notes disagree on the amount due. Please check before confirming.");
-        } else if (recalledDue !== null && recalledDue !== balance.duePaise) {
-          clarifications.push(
-            `The recalled due (Rs ${recalledDue / 100}) does not match the khata due (Rs ${balance.duePaise / 100}). Please check before confirming.`,
+        // Due mismatch warns, never blocks: the ledger figure is used.
+        const differingDue =
+          [...contextDues, ...briefingDues].find((d) => d !== balance.duePaise) ?? null;
+        if (differingDue !== null) {
+          const fmt = (paise: number) =>
+            (paise / 100).toLocaleString("en-IN", {
+              maximumFractionDigits: paise % 100 === 0 ? 0 : 2,
+            });
+          warnings.push(
+            `Memory says Rs ${fmt(differingDue)} due; your ledger says Rs ${fmt(balance.duePaise)}. The ledger figure is used.`,
           );
         }
 
@@ -276,6 +294,7 @@ export async function POST(request: NextRequest) {
       draftId,
       recall: { status: "found", text: recalledText },
       draft,
+      ...(warnings.length > 0 ? { warnings } : {}),
       ledger,
     };
     return NextResponse.json(body);

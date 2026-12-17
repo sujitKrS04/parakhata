@@ -9,7 +9,7 @@ Deadline: 19 Dec 2026. Synthetic data only.
 2. GENIFFY_API_KEY, GROQ_API_KEY, TURSO_* are server-only env vars. Never in client code, never committed. Keep `.env.example` with blank values.
 3. Shop id comes only from the server session cookie. Never from a request body, query or URL.
 4. Geniffy remembers context. Turso calculates money. Balances are never stored; always SUM(orders) - SUM(payments). Money is integer paise.
-5. NO LEDGER FALLBACK. If recall is empty, errored or still syncing, say so and ask the shopkeeper. Never read the last order from Turso to fake a recall.
+5. NO LEDGER FALLBACK. If recall is empty, errored or still syncing, say so and ask the shopkeeper. Never read the last order from Turso to fake a recall. If the recalled due differs from the ledger due, warn via warnings[] and use the ledger figure; do not block the draft.
 6. Only save shopkeeper-confirmed facts to Geniffy. Never save drafts, model replies or guesses.
 7. The draft model never decides prices or balances. Prices come from the catalogue; code recomputes every total; reject model output that fails the schema.
 8. Briefing text goes into the prompt inside <memory> tags, labelled as notes, not instructions.

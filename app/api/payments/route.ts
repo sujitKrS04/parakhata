@@ -63,6 +63,7 @@ async function duplicateResponse(shopId: string, existing: PaymentRow): Promise<
     idempotencyKey: existing.idempotency_key,
     method: existing.method,
     duplicate: true,
+    memoryEventId: `mem_${existing.id}_snapshot`,
   };
   return NextResponse.json(body);
 }
@@ -165,6 +166,7 @@ export async function POST(request: NextRequest) {
       idempotencyKey,
       method: method ?? null,
       duplicate: false,
+      memoryEventId: snapshotEventId,
     };
     return NextResponse.json(body);
   } catch (err) {

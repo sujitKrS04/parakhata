@@ -34,6 +34,9 @@ CREATE TABLE IF NOT EXISTS orders (
   order_date TEXT NOT NULL,
   total_paise INTEGER NOT NULL CHECK (total_paise > 0),
   delivery_date TEXT,
+  status TEXT NOT NULL DEFAULT 'confirmed'
+    CHECK (status IN ('confirmed', 'delivered')),
+  delivered_at TEXT,
   created_at TEXT NOT NULL,
   FOREIGN KEY (shop_id, customer_id) REFERENCES customers(shop_id, id)
 );
@@ -72,6 +75,10 @@ CREATE TABLE IF NOT EXISTS promises (
   due_date TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'open'
     CHECK (status IN ('open', 'done', 'dropped')),
+  kind TEXT NOT NULL DEFAULT 'payment'
+    CHECK (kind IN ('delivery', 'payment')),
+  amount_paise INTEGER CHECK (amount_paise IS NULL OR amount_paise > 0),
+  order_id TEXT REFERENCES orders(id),
   created_at TEXT NOT NULL,
   FOREIGN KEY (shop_id, customer_id) REFERENCES customers(shop_id, id)
 );

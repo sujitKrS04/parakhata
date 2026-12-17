@@ -1,9 +1,20 @@
-/** STUB: replace in Phase 3 (context() from lib/memory.ts for this customer). */
+/**
+ * Real customer memory view (Phase 5): contextFor() for that customer's own
+ * space only. Never reads Turso order history as a substitute for recall.
+ */
 import { NextResponse, type NextRequest } from "next/server";
-import { notFound } from "@/lib/http";
+import { query } from "@/lib/db";
+import { errorResponse, notFound } from "@/lib/http";
+import { contextFor } from "@/lib/memory";
 import { getSessionShop } from "@/lib/session";
-import { getStubProfile } from "@/lib/stub-data";
 import type { CustomerMemoryResponse } from "@/lib/types";
+
+export const maxDuration = 60;
+
+function requestIdOf(err: unknown): string | undefined {
+  const rid = (err as { requestId?: unknown } | null)?.requestId;
+  return typeof rid === "string" && rid.length > 0 ? rid : undefined;
+}
 
 export async function GET(
   request: NextRequest,
@@ -11,31 +22,31 @@ export async function GET(
 ) {
   const shopId = getSessionShop(request);
   if (shopId instanceof NextResponse) return shopId;
-  void shopId; // single demo shop; Phase 3 passes the session shop id to contextFor.
 
   const { id } = await context.params;
-  const profile = getStubProfile(id);
-  if (!profile) return notFound("Customer not found");
+  try {
+    const customers = await query<{ id: string }>(
+      "SELECT id FROM customers WHERE shop_id = ? AND id = ? LIMIT 1",
+      [shopId, id],
+    );
+    if (!customers[0]) return notFound("Customer not found");
 
-  const name = profile.customer.name;
-  const lastOrder = profile.orders[0];
-  const dueRupees = Math.round(profile.balance.duePaise / 100);
-  const text = lastOrder
-    ? `${name} ordered ${lastOrder.items.map((i) => `${i.quantity} x ${i.name}`).join(", ")} on ${lastOrder.date}. Rs ${dueRupees} still due.`
-    : "There is nothing stored about this customer yet.";
-
-  const body: CustomerMemoryResponse = {
-    customerId: id,
-    text,
-    empty: !lastOrder,
-    memories: profile.memoryEvents
-      .filter((e) => typeof e.memoryId === "number")
-      .map((e) => ({
-        memoryId: e.memoryId as number,
-        text,
-        status: e.status,
-        sourceId: e.sourceId ?? null,
-      })),
-  };
-  return NextResponse.json(body);
+    const ctx = await contextFor(
+      shopId,
+      id,
+      "What do you remember about this customer? List orders, payments, promises and current due with dates.",
+    );
+    const body: CustomerMemoryResponse = {
+      customerId: id,
+      text: ctx.text,
+      empty: ctx.empty,
+      memories: ctx.memories,
+    };
+    return NextResponse.json(body);
+  } catch (err) {
+    console.error(
+      `[customer memory] failed shop=${shopId} customer=${id} requestId=${requestIdOf(err) ?? "-"}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return errorResponse("server_error", "Could not load memory for this customer", 500, requestIdOf(err));
+  }
 }

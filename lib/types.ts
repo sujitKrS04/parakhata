@@ -71,6 +71,8 @@ export interface Order {
   paidPaise: number;
   duePaise: number;
   deliveryDate?: string | null;
+  status?: "confirmed" | "delivered";
+  deliveredAt?: string | null;
 }
 
 export interface Payment {
@@ -85,6 +87,8 @@ export interface Payment {
 
 export type PromiseStatus = "open" | "done" | "dropped";
 
+export type PromiseKind = "delivery" | "payment";
+
 export interface PromiseItem {
   id: string;
   customerId: string;
@@ -92,6 +96,9 @@ export interface PromiseItem {
   text: string;
   dueDate: string;
   status: PromiseStatus;
+  kind?: PromiseKind;
+  amountPaise?: number | null;
+  orderId?: string | null;
 }
 
 /** One khata row. Running balance is what the customer owes after this row. */
@@ -182,6 +189,8 @@ export interface DraftResponse {
   draftId: string;
   recall: Recall;
   draft?: Draft;
+  /** Non-blocking warnings (for example a recalled due that disagrees with the ledger). */
+  warnings?: string[];
   ledger: {
     duePaise: number;
   };
@@ -224,13 +233,26 @@ export interface CreatePaymentResponse {
   method?: string | null;
   /** True when this idempotency key was already recorded (not charged twice). */
   duplicate: boolean;
+  /** Snapshot memory_event id for this payment; poll it for the save status. */
+  memoryEventId: string;
 }
 
 // ------------------------------------------------------------------ promises
 export interface CreatePromiseRequest {
   customerId: string;
-  text: string;
+  kind: PromiseKind;
   dueDate: string;
+  amountPaise?: number;
+  orderId?: string;
+  /** Optional free text; otherwise derived from kind, amount and order. */
+  text?: string;
+}
+
+export interface DeliverOrderResponse {
+  orderId: string;
+  customerId: string;
+  status: "delivered";
+  deliveredAt: string;
 }
 
 export interface CreatePromiseResponse {

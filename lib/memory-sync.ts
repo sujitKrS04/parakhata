@@ -71,6 +71,10 @@ function isPaymentId(id: string): boolean {
   return id.endsWith("_payment");
 }
 
+function isPromiseId(id: string): boolean {
+  return id.endsWith("_promise");
+}
+
 /**
  * Run work after the response where the runtime supports it (Next.js after());
  * outside a request context (scripts, direct handler calls in tests) run it
@@ -391,6 +395,25 @@ async function buildOrderSentence(shopId: string, row: MemoryEventRow): Promise<
   );
 }
 
+async function buildPromiseSentence(shopId: string, row: MemoryEventRow): Promise<string> {
+  const promiseId = row.id.slice("mem_".length, -"_promise".length);
+  const name = await customerName(shopId, row.customer_id);
+  const rows = await query<{ kind: string; amount_paise: number | null; due_date: string }>(
+    "SELECT kind, amount_paise, due_date FROM promises WHERE shop_id = ? AND customer_id = ? AND id = ? LIMIT 1",
+    [shopId, row.customer_id, promiseId],
+  );
+  const promise = rows[0];
+  if (!promise) throw new Error(`promise ${promiseId} not found`);
+  const date = row.created_at.slice(0, 10);
+  const clause =
+    promise.kind === "payment"
+      ? promise.amount_paise !== null
+        ? `pay Rs ${rs(Number(promise.amount_paise))}`
+        : "make a payment"
+      : "receive delivery";
+  return `On ${date}, customer ${name} (${row.customer_id}) promised to ${clause} by ${promise.due_date}.`;
+}
+
 async function buildPaymentSentence(shopId: string, row: MemoryEventRow): Promise<string> {
   const paymentId = row.id.slice("mem_".length, -"_payment".length);
   const name = await customerName(shopId, row.customer_id);
@@ -447,9 +470,11 @@ export async function processMemoryEvent(
       }
     }
 
-    const sentence = isPaymentId(row.id)
-      ? await buildPaymentSentence(shopId, row)
-      : await buildOrderSentence(shopId, row);
+    const sentence = isPromiseId(row.id)
+      ? await buildPromiseSentence(shopId, row)
+      : isPaymentId(row.id)
+        ? await buildPaymentSentence(shopId, row)
+        : await buildOrderSentence(shopId, row);
     const saved = await remember(shopId, row.customer_id, sentence);
     await updateRow(row.id, {
       geniffy_source_id: saved.sourceId,
@@ -488,6 +513,15 @@ export async function processNewPaymentMemory(
   for (const eventId of [`mem_${paymentId}_payment`, `mem_${paymentId}_snapshot`]) {
     await processMemoryEvent(shopId, eventId, { waitMs: 120_000 });
   }
+}
+
+/** After a promise is saved: remember the promise sentence. */
+export async function processNewPromiseMemory(
+  shopId: string,
+  customerId: string,
+  promiseId: string,
+): Promise<void> {
+  await processMemoryEvent(shopId, `mem_${promiseId}_promise`, { waitMs: 120_000 });
 }
 
 /** After a confirm: save the order memory, then update the due snapshot. */

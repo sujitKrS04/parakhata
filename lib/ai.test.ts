@@ -2,7 +2,7 @@
  * lib/ai.ts unit tests with a stubbed Groq fetch. No network.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AiDraftError, draftOrder } from "./ai";
+import { AiDraftError, draftOrder, draftReminderMessage } from "./ai";
 import type { Product } from "./types";
 
 process.env.GROQ_API_KEY ||= "test-groq-key";
@@ -141,5 +141,29 @@ describe("draftOrder", () => {
     expect((err as AiDraftError).kind).toBe("rate_limited");
     expect((err as AiDraftError).requestId).toBe("req_groq_123");
     expect((err as Error).message).toContain("req_groq_123");
+  });
+});
+
+describe("draftReminderMessage", () => {
+  it("returns the model text", async () => {
+    stubGroq("Hello Rahul, Rs 450 is due. Dhonnobad!");
+    const text = await draftReminderMessage({
+      customerName: "Rahul",
+      dueRupeesText: "450",
+      promises: [{ text: "Pay Rs 450", dueDate: "2026-12-17" }],
+    });
+    expect(text).toContain("Rs 450");
+  });
+
+  it("429 carries kind rate_limited and the request id", async () => {
+    stubGroq("{}", { ok: false, status: 429, requestId: "req_remind_1" });
+    const err = await draftReminderMessage({
+      customerName: "Rahul",
+      dueRupeesText: "450",
+      promises: [],
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AiDraftError);
+    expect((err as AiDraftError).kind).toBe("rate_limited");
+    expect((err as AiDraftError).requestId).toBe("req_remind_1");
   });
 });
