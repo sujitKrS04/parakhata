@@ -346,11 +346,7 @@ async function verifyRahul(shopId: string): Promise<void> {
   console.log("VERIFY Rahul: rice 6 kg, atta 3 kg, mustard oil 2 L and due Rs 450 all present. PASS");
 }
 
-async function main(): Promise<void> {
-  if (!process.env.GENIFFY_API_KEY) {
-    throw new Error("GENIFFY_API_KEY is not set (process env, .env.local and .env checked)");
-  }
-  const shopId = seedDemoShopId();
+export async function runSeedMemory(shopId: string): Promise<void> {
   const today = todayLocal();
   console.log(`seed-memory for shop ${shopId}, customers ${CUSTOMER_IDS.join(", ")} (today ${today})`);
 
@@ -368,6 +364,13 @@ async function main(): Promise<void> {
   );
   console.log(`seeded memory_events by customer/status: ${JSON.stringify(rows)}`);
   console.log(`seed-memory complete: ${totalWrites} writes for shop ${shopId}`);
+}
+
+async function main(): Promise<void> {
+  if (!process.env.GENIFFY_API_KEY) {
+    throw new Error("GENIFFY_API_KEY is not set (process env, .env.local and .env checked)");
+  }
+  await runSeedMemory(seedDemoShopId());
 }
 
 const isMain =

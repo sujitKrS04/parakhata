@@ -3,12 +3,13 @@
  * duplicating a save that already learned. Ready events are returned
  * unchanged. The save itself runs in after().
  */
-import { NextResponse, after, type NextRequest } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { getDb } from "@/lib/db";
 import { errorResponse, notFound } from "@/lib/http";
 import {
   getMemoryEventRow,
   processMemoryEvent,
+  scheduleAfter,
   toMemoryEvent,
 } from "@/lib/memory-sync";
 import { getSessionShop } from "@/lib/session";
@@ -35,7 +36,7 @@ export async function POST(
       args: [new Date().toISOString(), shopId, id],
     });
 
-    after(async () => {
+    scheduleAfter(async () => {
       try {
         await processMemoryEvent(shopId, id, { waitMs: 120_000 });
       } catch (err) {

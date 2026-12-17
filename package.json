@@ -11,7 +11,8 @@
     "test": "vitest run",
     "db:migrate": "tsx scripts/migrate.ts",
     "db:seed": "tsx scripts/seed.ts",
-    "db:seed-memory": "tsx scripts/seed-memory.ts"
+    "db:seed-memory": "tsx scripts/seed-memory.ts",
+    "demo:reset": "tsx scripts/reset-demo.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

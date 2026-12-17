@@ -7,7 +7,18 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NextRequest, NextResponse } from "next/server";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+
+vi.mock("next/server", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("next/server")>();
+  return {
+    ...orig,
+    // Capture and discard after() work: these tests cover DB/response behaviour only.
+    after: (_cb: () => void) => {
+      void _cb;
+    },
+  };
+});
 import { GET as catalogue } from "../app/api/catalogue/route";
 import { POST as login } from "../app/api/auth/login/route";
 import { GET as customersList } from "../app/api/customers/route";
@@ -115,7 +126,7 @@ describe("stub shop isolation of input", () => {
       authed(
         "http://localhost/api/payments",
         postJson({
-          customerId: "C001",
+          customerId: "C002",
           amountPaise: 10000,
           idempotencyKey: `test-ignore-shop-${keyCounter}`,
           shopId: "evil-shop-999",

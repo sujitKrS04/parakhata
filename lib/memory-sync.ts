@@ -4,11 +4,13 @@
  * learning: they read the Geniffy source status once and update Turso.
  * Processing paths (after a confirm, or on retry) may wait with a bound.
  */
+import { after } from "next/server";
 import { getDb, query } from "./db";
 import { balanceFor } from "./calculations";
 import {
   correct,
   findMemory,
+  findMemoryBySource,
   remember,
   sourceStatus,
   waitForSource,
@@ -31,7 +33,7 @@ export interface MemoryEventRow {
   updated_at: string;
 }
 
-const COLUMNS =
+export const COLUMNS =
   "id, shop_id, customer_id, order_id, status, geniffy_source_id, geniffy_memory_id, attempts, last_error, request_id, created_at, updated_at";
 
 export function toMemoryEvent(row: MemoryEventRow): MemoryEvent {
@@ -63,6 +65,27 @@ export async function getMemoryEventRow(
 
 function isSnapshotId(id: string): boolean {
   return id.endsWith("_snapshot");
+}
+
+function isPaymentId(id: string): boolean {
+  return id.endsWith("_payment");
+}
+
+/**
+ * Run work after the response where the runtime supports it (Next.js after());
+ * outside a request context (scripts, direct handler calls in tests) run it
+ * straight away instead of dropping it.
+ */
+export function scheduleAfter(fn: () => Promise<void>): void {
+  try {
+    after(fn);
+  } catch {
+    void fn().catch((err: unknown) => {
+      console.error(
+        `[memory-sync] scheduled task failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    });
+  }
 }
 
 function todayLocal(): string {
@@ -138,6 +161,13 @@ async function snapshotText(shopId: string, customerId: string): Promise<string>
 async function fillSnapshotMemoryId(shopId: string, row: MemoryEventRow): Promise<number | null> {
   if (row.geniffy_memory_id !== null) return Number(row.geniffy_memory_id);
   if (!row.geniffy_source_id) return null;
+  const bySource = await findMemoryBySource(
+    shopId,
+    row.customer_id,
+    row.geniffy_source_id,
+    "Rs ",
+  ).catch(() => null);
+  if (bySource) return bySource.memoryId;
   const due = (await balanceFor(shopId, row.customer_id)).duePaise;
   const dueText = rs(due);
   const date = row.created_at.slice(0, 10);
@@ -146,14 +176,11 @@ async function fillSnapshotMemoryId(shopId: string, row: MemoryEventRow): Promis
     `owes Rs ${dueText} as of ${date}`,
     `${row.customer_id} owes Rs ${dueText}`,
   ];
-  let fallback: number | null = null;
   for (const q of queries) {
     const found = await findMemory(shopId, row.customer_id, q).catch(() => null);
-    if (!found) continue;
-    if (found.sourceId === row.geniffy_source_id) return found.memoryId;
-    fallback ??= found.memoryId;
+    if (found && found.sourceId === row.geniffy_source_id) return found.memoryId;
   }
-  return fallback;
+  return null;
 }
 
 async function resolveOldSnapshotMemoryId(
@@ -364,6 +391,18 @@ async function buildOrderSentence(shopId: string, row: MemoryEventRow): Promise<
   );
 }
 
+async function buildPaymentSentence(shopId: string, row: MemoryEventRow): Promise<string> {
+  const paymentId = row.id.slice("mem_".length, -"_payment".length);
+  const name = await customerName(shopId, row.customer_id);
+  const payments = await query<{ paid_date: string; amount_paise: number }>(
+    "SELECT paid_date, amount_paise FROM payments WHERE shop_id = ? AND customer_id = ? AND id = ? LIMIT 1",
+    [shopId, row.customer_id, paymentId],
+  );
+  const payment = payments[0];
+  if (!payment) throw new Error(`payment ${paymentId} not found`);
+  return `On ${payment.paid_date}, customer ${name} (${row.customer_id}) paid Rs ${rs(Number(payment.amount_paise))}.`;
+}
+
 /**
  * Drive one event to ready/failed (used from after() and retry).
  * Never re-remembers an order whose source already learned: no duplicates.
@@ -408,7 +447,9 @@ export async function processMemoryEvent(
       }
     }
 
-    const sentence = await buildOrderSentence(shopId, row);
+    const sentence = isPaymentId(row.id)
+      ? await buildPaymentSentence(shopId, row)
+      : await buildOrderSentence(shopId, row);
     const saved = await remember(shopId, row.customer_id, sentence);
     await updateRow(row.id, {
       geniffy_source_id: saved.sourceId,
@@ -435,6 +476,17 @@ export async function processMemoryEvent(
     );
     await markFailed(row.id, message, requestIdOf(err)).catch(() => undefined);
     return (await getMemoryEventRow(shopId, eventId).catch(() => null)) ?? row;
+  }
+}
+
+/** After a payment: save the payment memory, then update the due snapshot. */
+export async function processNewPaymentMemory(
+  shopId: string,
+  customerId: string,
+  paymentId: string,
+): Promise<void> {
+  for (const eventId of [`mem_${paymentId}_payment`, `mem_${paymentId}_snapshot`]) {
+    await processMemoryEvent(shopId, eventId, { waitMs: 120_000 });
   }
 }
 

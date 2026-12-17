@@ -1,15 +1,15 @@
 /**
- * Real customer profile (Phase 2A): balance, ledger, orders and payments
- * from Turso for the session shop only. Promises and memoryEvents are
- * returned as empty arrays until Phases 3/4 fill them. A customer that
- * belongs to another shop (or does not exist) returns 404, never 403.
+ * Real customer profile (Phase 2A/4): balance, ledger, orders, payments,
+ * promises and memoryEvents from Turso for the session shop only. A customer
+ * that belongs to another shop (or does not exist) returns 404, never 403.
  */
 import { NextResponse, type NextRequest } from "next/server";
 import { balanceFor, ledgerFor } from "@/lib/calculations";
 import { query } from "@/lib/db";
 import { errorResponse, notFound } from "@/lib/http";
 import { getSessionShop } from "@/lib/session";
-import type { CustomerProfile, Order, Payment } from "@/lib/types";
+import { COLUMNS, toMemoryEvent, type MemoryEventRow } from "@/lib/memory-sync";
+import type { CustomerProfile, Order, Payment, PromiseItem } from "@/lib/types";
 
 interface CustomerRow {
   id: string;
@@ -43,6 +43,13 @@ interface PaymentRow {
   paid_date: string;
 }
 
+interface PromiseRow {
+  id: string;
+  text: string;
+  due_date: string;
+  status: string;
+}
+
 export async function GET(
   request: NextRequest,
   context: { params: Promise<{ id: string }> },
@@ -60,7 +67,7 @@ export async function GET(
     const customer = customers[0];
     if (!customer) return notFound("Customer not found");
 
-    const [balance, ledger, orderRows, itemRows, paymentRows] = await Promise.all([
+    const [balance, ledger, orderRows, itemRows, paymentRows, promiseRows, memoryEventRows] = await Promise.all([
       balanceFor(shopId, id),
       ledgerFor(shopId, id),
       query<OrderRow>(
@@ -76,6 +83,14 @@ export async function GET(
       ),
       query<PaymentRow>(
         "SELECT id, order_id, amount_paise, method, idempotency_key, paid_date FROM payments WHERE shop_id = ? AND customer_id = ? ORDER BY paid_date DESC, id DESC",
+        [shopId, id],
+      ),
+      query<PromiseRow>(
+        "SELECT id, text, due_date, status FROM promises WHERE shop_id = ? AND customer_id = ? ORDER BY due_date, id",
+        [shopId, id],
+      ),
+      query<MemoryEventRow>(
+        `SELECT ${COLUMNS} FROM memory_events WHERE shop_id = ? AND customer_id = ? ORDER BY created_at DESC`,
         [shopId, id],
       ),
     ]);
@@ -131,8 +146,17 @@ export async function GET(
       ledger,
       orders,
       payments,
-      promises: [],
-      memoryEvents: [],
+      promises: promiseRows.map(
+        (p): PromiseItem => ({
+          id: p.id,
+          customerId: id,
+          customerName: customer.name,
+          text: p.text,
+          dueDate: p.due_date,
+          status: p.status as PromiseItem["status"],
+        }),
+      ),
+      memoryEvents: memoryEventRows.map(toMemoryEvent),
     };
     return NextResponse.json(body);
   } catch (err) {

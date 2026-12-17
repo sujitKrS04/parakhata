@@ -161,6 +161,43 @@ export async function findMemory(
   }
 }
 
+/**
+ * Find a learned memory by the id of the source it was learned from.
+ * One source can learn several facts (for example a snapshot sentence also
+ * teaches "X is a customer"), so when textIncludes is given, prefer the
+ * fact from that source whose text contains it.
+ */
+export async function findMemoryBySource(
+  shopId: string,
+  customerId: string,
+  sourceId: string,
+  textIncludes?: string,
+): Promise<FoundMemory | null> {
+  const mem = memFor(shopId, customerId);
+  try {
+    const matches: FoundMemory[] = [];
+    for await (const memory of mem.memories.iterate()) {
+      if (memory.source?.id === sourceId) {
+        matches.push({
+          memoryId: memory.id,
+          text: memory.text,
+          sourceId: memory.source?.id ?? null,
+          status: memory.status,
+        });
+      }
+    }
+    if (textIncludes) {
+      const needle = textIncludes.toLowerCase();
+      const preferred = matches.find((m) => m.text.toLowerCase().includes(needle));
+      if (preferred) return preferred;
+    }
+    return matches[0] ?? null;
+  } catch (err) {
+    logError("findMemoryBySource", shopId, customerId, err);
+    throw err;
+  }
+}
+
 /** Retire a wrong memory; the replacement is learned from a new source. */
 export async function correct(
   shopId: string,

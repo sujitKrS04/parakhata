@@ -4,11 +4,11 @@
  * the catalogue. Idempotent per draft: a second confirm returns the same
  * order. The Geniffy save runs in after() so it survives the response.
  */
-import { NextResponse, after, type NextRequest } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { getDb, query } from "@/lib/db";
 import { badRequest, errorResponse, notFound } from "@/lib/http";
-import { processNewOrderMemory } from "@/lib/memory-sync";
+import { processNewOrderMemory, scheduleAfter } from "@/lib/memory-sync";
 import { getSessionShop } from "@/lib/session";
 import type { ConfirmDraftResponse } from "@/lib/types";
 
@@ -140,7 +140,7 @@ export async function POST(
       throw err;
     }
 
-    after(async () => {
+    scheduleAfter(async () => {
       try {
         await processNewOrderMemory(shopId, customerId, orderId);
       } catch (err) {
