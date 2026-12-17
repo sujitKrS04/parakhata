@@ -3,11 +3,11 @@
  * GENIFFY_API_KEY from the environment. Nothing in this file may run in client code.
  *
  * Memory design (FINAL, Option B — see docs/GENIFFY_FINDINGS.md): one Geniffy
- * space per shop and customer. No labels or project filters are used anywhere;
- * isolation comes from spaces only. Shop-wide views come from Turso, never here.
+ * space per shop and customer; isolation comes from spaces only.
+ * Shop-wide views come from Turso, never here.
  */
 import { Geniffy, GeniffyError } from "geniffy";
-import type { Labels, Source } from "geniffy";
+import type { Source } from "geniffy";
 
 export type MemorySourceStatus = Source["status"];
 export type RecallStatus = "found" | "empty" | "syncing" | "error";
@@ -53,15 +53,6 @@ function getClient(): Geniffy {
 /** Option B space name: shop_<shopId>__cust_<customerId>. */
 export function spaceFor(shopId: string, customerId: string): string {
   return `shop_${shopId}__cust_${customerId}`;
-}
-
-/**
- * Retained for call-site compatibility only. The final Option B design uses
- * no labels or project filters — the space itself is the isolation boundary.
- */
-export function labelsFor(customerId: string): Labels {
-  void customerId;
-  return {};
 }
 
 function memFor(shopId: string, customerId: string): Geniffy {

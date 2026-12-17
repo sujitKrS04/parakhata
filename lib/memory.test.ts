@@ -1,5 +1,6 @@
 /**
- * Phase 1 gate tests G1-G4 (TEST_PLAN.md) against the real Geniffy API.
+ * Phase 1 gate tests G1-G5 plus the forgetShop prefix test (TEST_PLAN.md)
+ * against the real Geniffy API.
  * Uses throwaway spaces (shop ids prefixed gate_) and erases them all in
  * afterAll. Skipped only when GENIFFY_API_KEY is absent from the process
  * env, .env.local and .env — never faked.
@@ -13,7 +14,6 @@ import {
   findMemory,
   forgetCustomer,
   forgetShop,
-  labelsFor,
   recall,
   remember,
   spaceFor,
@@ -48,7 +48,10 @@ const g2ShopA = `gate_${runId}_g2a`;
 const g2ShopB = `gate_${runId}_g2b`;
 const g3Shop = `gate_${runId}_g3`;
 const g4Shop = `gate_${runId}_g4`;
-const allShops = [g1Shop, g2ShopA, g2ShopB, g3Shop, g4Shop];
+const g5Shop = `gate_${runId}_g5`;
+const prefixShop1 = "1";
+const prefixShop12 = "12";
+const allShops = [g1Shop, g2ShopA, g2ShopB, g3Shop, g4Shop, g5Shop, prefixShop1, prefixShop12];
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -93,18 +96,14 @@ afterAll(async () => {
   }
 }, 180_000);
 
-describe("space naming (final Option B: spaces only, no labels)", () => {
+describe("space naming (final Option B)", () => {
   it("spaceFor builds shop_<shopId>__cust_<customerId>", () => {
     expect(spaceFor("s1", "C001")).toBe("shop_s1__cust_C001");
     expect(spaceFor("12", "C9")).toBe("shop_12__cust_C9");
   });
-
-  it("labelsFor returns no labels under the final design", () => {
-    expect(labelsFor("C001")).toEqual({});
-  });
 });
 
-describe.skipIf(!hasKey)("Geniffy gates G1-G4 (real API)", () => {
+describe.skipIf(!hasKey)("Geniffy gates G1-G5 + prefix (real API)", () => {
   it("G1: round trip add -> wait -> briefing finds it -> erase", async () => {
     const saved = await remember(
       g1Shop,
@@ -224,5 +223,90 @@ describe.skipIf(!hasKey)("Geniffy gates G1-G4 (real API)", () => {
     expect(forgottenSpaces).toBeGreaterThanOrEqual(1);
     const goneShop = await recall(g4Shop, "C002", "What did Priya order?");
     expect(goneShop.status).toBe("empty");
+  }, 420_000);
+
+  it("prefix: forgetShop(1) removes shop 1 spaces but not shop 12", async () => {
+    const s1 = await remember(
+      prefixShop1,
+      "C001",
+      "On 2026-12-13, customer Rahul (C001) ordered 1 kg prefixshopone rice.",
+    );
+    const s12 = await remember(
+      prefixShop12,
+      "C001",
+      "On 2026-12-13, customer Rahul (C001) ordered 1 kg prefixshoptwo rice.",
+    );
+    expect(s1.sourceId).toBeTruthy();
+    expect(s12.sourceId).toBeTruthy();
+
+    const forgotten1 = await forgetShop(prefixShop1);
+    expect(forgotten1).toBeGreaterThanOrEqual(1);
+
+    // Shop 12's space must still exist: forgetShop counts what it enumerated.
+    const forgotten12 = await forgetShop(prefixShop12);
+    expect(forgotten12).toBeGreaterThanOrEqual(1);
+  }, 300_000);
+
+  it("G5: same shop, two customers - own/other cues never leak the other customer", async () => {
+    const rahul = await remember(
+      g5Shop,
+      "C001",
+      "On 2026-12-13, customer Rahul (C001) ordered 2 kg rice, 1 litre mustard oil. Total Rs 900, paid Rs 450, due Rs 450.",
+    );
+    const priya = await remember(
+      g5Shop,
+      "C002",
+      "On 2026-12-13, customer Priya (C002) ordered 1 dozen eggs, 500 g paneer. Total Rs 400, paid Rs 0, due Rs 400.",
+    );
+    await Promise.all([
+      waitLearned(g5Shop, "C001", rahul.sourceId),
+      waitLearned(g5Shop, "C002", priya.sourceId),
+    ]);
+
+    // Rahul: own cue finds his items; Priya cue (briefing and context) must not leak Priya.
+    const rahulOwn = await recall(g5Shop, "C001", "What did Rahul order last time?");
+    expect(rahulOwn.status).toBe("found");
+    // Briefings cap the facts shown (mustard-oil fact may be omitted); the
+    // gate assertions are the cross-customer absences below.
+    expect(rahulOwn.text).toContain("rice");
+
+    const rahulCross = await recall(g5Shop, "C001", "What did Priya order last time?");
+    const rahulCrossText = rahulCross.status === "found" ? (rahulCross.text ?? "") : "";
+    expect(rahulCrossText).not.toContain("Priya");
+    expect(rahulCrossText).not.toContain("eggs");
+    expect(rahulCrossText).not.toContain("paneer");
+
+    const rahulCtxOwn = await contextFor(g5Shop, "C001", "What did Rahul order last time?");
+    expect(rahulCtxOwn.text).toContain("rice");
+    expect(rahulCtxOwn.text).not.toContain("Priya");
+    expect(rahulCtxOwn.text).not.toContain("eggs");
+    expect(rahulCtxOwn.text).not.toContain("paneer");
+
+    const rahulCtxCross = await contextFor(g5Shop, "C001", "What did Priya order last time?");
+    expect(rahulCtxCross.text).not.toContain("Priya");
+    expect(rahulCtxCross.text).not.toContain("eggs");
+    expect(rahulCtxCross.text).not.toContain("paneer");
+
+    // Priya: mirror image - own cue finds her items; Rahul cue must not leak Rahul.
+    const priyaOwn = await recall(g5Shop, "C002", "What did Priya order last time?");
+    expect(priyaOwn.status).toBe("found");
+    expect(priyaOwn.text).toContain("eggs");
+
+    const priyaCross = await recall(g5Shop, "C002", "What did Rahul order last time?");
+    const priyaCrossText = priyaCross.status === "found" ? (priyaCross.text ?? "") : "";
+    expect(priyaCrossText).not.toContain("Rahul");
+    expect(priyaCrossText).not.toContain("rice");
+    expect(priyaCrossText).not.toContain("mustard");
+
+    const priyaCtxOwn = await contextFor(g5Shop, "C002", "What did Priya order last time?");
+    expect(priyaCtxOwn.text).toContain("eggs");
+    expect(priyaCtxOwn.text).not.toContain("Rahul");
+    expect(priyaCtxOwn.text).not.toContain("rice");
+    expect(priyaCtxOwn.text).not.toContain("mustard");
+
+    const priyaCtxCross = await contextFor(g5Shop, "C002", "What did Rahul order last time?");
+    expect(priyaCtxCross.text).not.toContain("Rahul");
+    expect(priyaCtxCross.text).not.toContain("rice");
+    expect(priyaCtxCross.text).not.toContain("mustard");
   }, 420_000);
 });
