@@ -182,3 +182,14 @@ enumerate `spaces()` by prefix.
 - `findMemory()` = label-filtered `search`, falling back to paged `list`.
 - `correct()` returns the new source id; callers should `waitForSource` on it.
 - All failures log operation + shop/customer ids + X-Request-ID, never message text.
+
+## Finalisation addendum (2026-12-17, after the spike)
+
+Option B is final, simplified further: **no labels or project filters are used
+anywhere** — isolation comes from spaces only (the defence-in-depth label above
+was dropped; it bought nothing once each customer has their own space).
+`forgetShop` matches the exact prefix `shop_<shopId>__`. Shop-wide views (daily
+list, dues) come from Turso; memory views are per customer. Sync status is
+decided by the app from Turso `memory_events`: if the customer has pending or
+syncing events, the app reports `syncing` instead of `empty` (status only —
+never order history as a recall substitute).

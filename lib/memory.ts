@@ -2,9 +2,9 @@
  * All Geniffy calls live here (AGENTS.md rule 1). Server-only: the SDK reads
  * GENIFFY_API_KEY from the environment. Nothing in this file may run in client code.
  *
- * Memory design: Option B (see docs/GENIFFY_FINDINGS.md) — one Geniffy space per
- * shop and customer, plus a project label on every write as defence in depth.
- * `spaceFor` and `labelsFor` are the only option-dependent places.
+ * Memory design (FINAL, Option B — see docs/GENIFFY_FINDINGS.md): one Geniffy
+ * space per shop and customer. No labels or project filters are used anywhere;
+ * isolation comes from spaces only. Shop-wide views come from Turso, never here.
  */
 import { Geniffy, GeniffyError } from "geniffy";
 import type { Labels, Source } from "geniffy";
@@ -55,9 +55,13 @@ export function spaceFor(shopId: string, customerId: string): string {
   return `shop_${shopId}__cust_${customerId}`;
 }
 
-/** Project label written on every add for this customer. */
+/**
+ * Retained for call-site compatibility only. The final Option B design uses
+ * no labels or project filters — the space itself is the isolation boundary.
+ */
 export function labelsFor(customerId: string): Labels {
-  return { project: `customer_${customerId}` };
+  void customerId;
+  return {};
 }
 
 function memFor(shopId: string, customerId: string): Geniffy {
@@ -79,8 +83,10 @@ function logError(operation: string, shopId: string, customerId: string, err: un
 
 /**
  * Recall context for one customer via briefing inside their own space.
- * Empty briefing -> "empty", unless a source is still learning -> "syncing".
- * API errors -> "error" with the X-Request-ID. Never falls back to Turso.
+ * Empty briefing -> "empty". API errors -> "error" with the X-Request-ID.
+ * Never falls back to Turso order history. Syncing is decided by the caller:
+ * if Turso shows pending/syncing memory_events for this customer, the route
+ * reports "syncing" instead of "empty" (status only, via memory_events).
  */
 export async function recall(
   shopId: string,
@@ -89,15 +95,11 @@ export async function recall(
 ): Promise<RecallResult> {
   const mem = memFor(shopId, customerId);
   try {
-    const text = await mem.briefing({ project: labelsFor(customerId).project, cue });
+    const text = await mem.briefing({ cue });
     if (text.trim().length > 0) {
       return { status: "found", text };
     }
-    const sources = await mem.sources.list({ labels: labelsFor(customerId), limit: 50 });
-    const stillLearning = sources.sources.some(
-      (s) => s.status === "reading" || s.status === "waiting",
-    );
-    return { status: stillLearning ? "syncing" : "empty" };
+    return { status: "empty" };
   } catch (err) {
     logError("recall", shopId, customerId, err);
     return { status: "error", requestId: requestIdOf(err) };
@@ -115,7 +117,7 @@ export async function remember(
 ): Promise<RememberResult> {
   const mem = memFor(shopId, customerId);
   try {
-    const source = await mem.memories.add({ text, labels: labelsFor(customerId) });
+    const source = await mem.memories.add(text);
     return { sourceId: source.id, status: source.status };
   } catch (err) {
     logError("remember", shopId, customerId, err);
@@ -125,7 +127,8 @@ export async function remember(
 
 /**
  * Find a learned memory (numeric id) by search text, for correct().
- * Label-filtered search first, then a paged list scan. Returns null if none.
+ * Search inside the customer's space first, then a paged list scan.
+ * Returns null if none.
  */
 export async function findMemory(
   shopId: string,
@@ -134,7 +137,7 @@ export async function findMemory(
 ): Promise<FoundMemory | null> {
   const mem = memFor(shopId, customerId);
   try {
-    const hits = await mem.search(query, { labels: labelsFor(customerId), limit: 20 });
+    const hits = await mem.search(query, { limit: 20 });
     const tokens = query.toLowerCase().split(/\s+/).filter((t) => t.length > 2);
     const best = hits.reduce<(typeof hits)[number] | undefined>((winner, hit) => {
       if (!winner) return hit;
@@ -150,7 +153,7 @@ export async function findMemory(
         status: best.status,
       };
     }
-    for await (const memory of mem.memories.iterate({ labels: labelsFor(customerId) })) {
+    for await (const memory of mem.memories.iterate()) {
       if (memory.text.toLowerCase().includes(query.toLowerCase())) {
         return {
           memoryId: memory.id,
@@ -215,7 +218,6 @@ export async function contextFor(
   const mem = memFor(shopId, customerId);
   try {
     const result = await mem.contextFull(question, {
-      labels: labelsFor(customerId),
       limit: opts?.limit,
     });
     return {
@@ -245,11 +247,12 @@ export async function forgetCustomer(shopId: string, customerId: string): Promis
 }
 
 /**
- * Forget every space belonging to a shop (Option B: one space per customer, so
- * enumerate by prefix). Returns how many spaces were forgotten.
+ * Forget every space belonging to a shop, matched by the exact prefix
+ * `shop_<shopId>__` (the trailing `__` keeps shop 1 and shop 12 apart).
+ * Returns how many spaces were forgotten.
  */
 export async function forgetShop(shopId: string): Promise<number> {
-  const prefix = `shop_${shopId}__cust_`;
+  const prefix = `shop_${shopId}__`;
   try {
     const rows = await getClient().spaces();
     const mine = rows.filter((r) => r.space.startsWith(prefix));

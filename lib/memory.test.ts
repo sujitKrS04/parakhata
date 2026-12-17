@@ -13,8 +13,10 @@ import {
   findMemory,
   forgetCustomer,
   forgetShop,
+  labelsFor,
   recall,
   remember,
+  spaceFor,
   waitForSource,
 } from "./memory";
 
@@ -90,6 +92,17 @@ afterAll(async () => {
     throw new Error(`cleanup failed for: ${failures.join("; ")}`);
   }
 }, 180_000);
+
+describe("space naming (final Option B: spaces only, no labels)", () => {
+  it("spaceFor builds shop_<shopId>__cust_<customerId>", () => {
+    expect(spaceFor("s1", "C001")).toBe("shop_s1__cust_C001");
+    expect(spaceFor("12", "C9")).toBe("shop_12__cust_C9");
+  });
+
+  it("labelsFor returns no labels under the final design", () => {
+    expect(labelsFor("C001")).toEqual({});
+  });
+});
 
 describe.skipIf(!hasKey)("Geniffy gates G1-G4 (real API)", () => {
   it("G1: round trip add -> wait -> briefing finds it -> erase", async () => {
