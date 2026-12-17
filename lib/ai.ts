@@ -1,11 +1,10 @@
 /**
- * Groq draft extraction (Phase 3). The model only separates recalled items
- * from newly requested changes; code applies changes, checks the recalled
- * items against the recalled text and catalogue, and recomputes all prices.
- * Structured outputs run in strict mode (JSON schema, all fields required,
- * no extra properties, no streaming or tools), and the zod validation below
- * still runs on every response. Output that fails validation is rejected by
- * throwing AiDraftError. Server-only (GROQ_API_KEY).
+ * Groq model calls (Phase 3 drafts, Phase 5 reminders). Server-only.
+ * Drafts use strict structured outputs; code still zod-validates the output,
+ * checks recalled items against the recalled text and catalogue, and
+ * recomputes every price. Reminders are verified by code against the ledger
+ * amounts before use. A 429 or timeout throws AiDraftError with its kind and
+ * request id — callers must never guess a draft/message instead.
  */
 import { z } from "zod";
 import type { Product } from "./types";
@@ -80,6 +79,83 @@ const RESPONSE_SCHEMA = {
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
+function groqConfig(): { apiKey: string; model: string } {
+  const apiKey = process.env.GROQ_API_KEY?.trim();
+  if (!apiKey) {
+    throw new AiDraftError("Groq is not configured", { kind: "not_configured" });
+  }
+  return { apiKey, model: process.env.GROQ_MODEL?.trim() || "openai/gpt-oss-120b" };
+}
+
+async function groqChatText(args: {
+  prompt: string;
+  temperature?: number;
+  responseFormat?: unknown;
+}): Promise<{ text: string; requestId?: string }> {
+  const { apiKey, model } = groqConfig();
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, REQUEST_TIMEOUT_MS);
+
+  let response: Response;
+  try {
+    response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${apiKey}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model,
+        temperature: args.temperature ?? 0,
+        messages: [{ role: "user", content: args.prompt }],
+        ...(args.responseFormat ? { response_format: args.responseFormat } : {}),
+      }),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (timedOut || (err instanceof Error && err.name === "AbortError")) {
+      throw new AiDraftError(`Groq request timed out after ${REQUEST_TIMEOUT_MS / 1000}s`, {
+        kind: "timeout",
+      });
+    }
+    throw new AiDraftError(
+      `Groq request failed: ${err instanceof Error ? err.message : String(err)}`,
+      { kind: "unavailable" },
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const requestId = response.headers.get("x-request-id") ?? undefined;
+
+  if (response.status === 429) {
+    throw new AiDraftError(`Groq rate limited (429)${requestId ? ` requestId=${requestId}` : ""}`, {
+      kind: "rate_limited",
+      requestId,
+    });
+  }
+  if (!response.ok) {
+    throw new AiDraftError(
+      `Groq request failed (${response.status})${requestId ? ` requestId=${requestId}` : ""}`,
+      { kind: "unavailable", requestId },
+    );
+  }
+
+  const payload: unknown = await response.json().catch(() => null);
+  const text = extractText(payload);
+  if (!text) {
+    throw new AiDraftError("Groq returned no content", {
+      kind: "invalid_output",
+      requestId,
+    });
+  }
+  return { text, requestId };
+}
+
 export interface AiDraftItemInput {
   productId: string;
   quantity: number;
@@ -102,11 +178,6 @@ export async function draftOrder(args: {
   recalledText: string;
   catalogue: Product[];
 }): Promise<AiDraftResult> {
-  const apiKey = process.env.GROQ_API_KEY?.trim();
-  if (!apiKey) {
-    throw new AiDraftError("Groq is not configured", { kind: "not_configured" });
-  }
-  const model = process.env.GROQ_MODEL?.trim() || "openai/gpt-oss-120b";
   const catalogueById = new Map(args.catalogue.map((p) => [p.id, p]));
 
   const catalogueText = args.catalogue
@@ -135,73 +206,14 @@ export async function draftOrder(args: {
     "- clarification is null when the order is clear.",
   ].join("\n");
 
-  const controller = new AbortController();
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, REQUEST_TIMEOUT_MS);
-
-  let response: Response;
-  try {
-    response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${apiKey}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        model,
-        temperature: 0,
-        messages: [{ role: "user", content: prompt }],
-        response_format: {
-          type: "json_schema",
-          json_schema: {
-            name: "draft_order",
-            strict: true,
-            schema: RESPONSE_SCHEMA,
-          },
-        },
-      }),
-      signal: controller.signal,
-    });
-  } catch (err) {
-    if (timedOut || (err instanceof Error && err.name === "AbortError")) {
-      throw new AiDraftError(`Groq request timed out after ${REQUEST_TIMEOUT_MS / 1000}s`, {
-        kind: "timeout",
-      });
-    }
-    throw new AiDraftError(
-      `Groq request failed: ${err instanceof Error ? err.message : String(err)}`,
-      { kind: "unavailable" },
-    );
-  } finally {
-    clearTimeout(timer);
-  }
-
-  const requestId = response.headers.get("x-request-id") ?? undefined;
-
-  if (response.status === 429) {
-    throw new AiDraftError(
-      `Groq rate limited (429)${requestId ? ` requestId=${requestId}` : ""}`,
-      { kind: "rate_limited", requestId },
-    );
-  }
-  if (!response.ok) {
-    throw new AiDraftError(
-      `Groq request failed (${response.status})${requestId ? ` requestId=${requestId}` : ""}`,
-      { kind: "unavailable", requestId },
-    );
-  }
-
-  const payload: unknown = await response.json().catch(() => null);
-  const text = extractText(payload);
-  if (!text) {
-    throw new AiDraftError("Groq returned no content", {
-      kind: "invalid_output",
-      requestId,
-    });
-  }
+  const { text, requestId } = await groqChatText({
+    prompt,
+    temperature: 0,
+    responseFormat: {
+      type: "json_schema",
+      json_schema: { name: "draft_order", strict: true, schema: RESPONSE_SCHEMA },
+    },
+  });
 
   let parsedJson: unknown;
   try {
@@ -253,6 +265,35 @@ export async function draftOrder(args: {
       .map(([productId, quantity]) => ({ productId, quantity })),
     clarification: output.clarification,
   };
+}
+
+/**
+ * Draft a short reminder message. Amounts and dates are supplied by code
+ * from the ledger/promises; the caller verifies every amount in the returned
+ * text against the ledger before using it.
+ */
+export async function draftReminderMessage(args: {
+  customerName: string;
+  dueRupeesText: string;
+  promises: Array<{ text: string; dueDate: string }>;
+}): Promise<string> {
+  const promisesText =
+    args.promises.length > 0
+      ? args.promises.map((p) => `- ${p.text} (due ${p.dueDate})`).join("\n")
+      : "none";
+  const prompt = [
+    "Write a short, polite payment reminder for a neighbourhood shop to send to a customer.",
+    `Customer name: ${args.customerName}`,
+    `Amount due right now (from the shop ledger, use this exact amount): Rs ${args.dueRupeesText}`,
+    `Open promises due now or earlier:\n${promisesText}`,
+    "",
+    "Write at most 2 short sentences in simple English, then one short Banglish line (Bengali written in Latin letters).",
+    "Include the exact amount due above if anything is due. Do not invent amounts, dates or promises beyond those given.",
+    "Return only the message text.",
+  ].join("\n");
+
+  const { text } = await groqChatText({ prompt, temperature: 0.3 });
+  return text;
 }
 
 function extractText(payload: unknown): string | null {

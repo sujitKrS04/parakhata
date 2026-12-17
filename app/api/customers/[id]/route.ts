@@ -22,6 +22,8 @@ interface OrderRow {
   order_date: string;
   total_paise: number;
   delivery_date: string | null;
+  status: string;
+  delivered_at: string | null;
 }
 
 interface OrderItemRow {
@@ -71,7 +73,7 @@ export async function GET(
       balanceFor(shopId, id),
       ledgerFor(shopId, id),
       query<OrderRow>(
-        "SELECT id, order_date, total_paise, delivery_date FROM orders WHERE shop_id = ? AND customer_id = ? ORDER BY order_date DESC, id DESC",
+        "SELECT id, order_date, total_paise, delivery_date, status, delivered_at FROM orders WHERE shop_id = ? AND customer_id = ? ORDER BY order_date DESC, id DESC",
         [shopId, id],
       ),
       query<OrderItemRow>(
@@ -123,6 +125,8 @@ export async function GET(
         paidPaise,
         duePaise: totalPaise - paidPaise,
         deliveryDate: o.delivery_date,
+        status: o.status as Order["status"],
+        deliveredAt: o.delivered_at,
       };
     });
 
