@@ -3,11 +3,17 @@
  * directly with NextRequest objects. Real Geniffy/Turso paths are replaced
  * by in-memory stubs, so nothing here calls an external service.
  */
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { NextRequest, NextResponse } from "next/server";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { GET as catalogue } from "../app/api/catalogue/route";
 import { POST as login } from "../app/api/auth/login/route";
+import { GET as customersList } from "../app/api/customers/route";
 import { GET as customerProfile } from "../app/api/customers/[id]/route";
+import { runMigrations } from "../scripts/migrate";
+import { seedDatabase } from "../scripts/seed";
 import { POST as drafts } from "../app/api/drafts/route";
 import { GET as memoryEvent } from "../app/api/memory-events/[id]/route";
 import { POST as payments } from "../app/api/payments/route";
@@ -28,6 +34,13 @@ import type {
 process.env.SESSION_SECRET ||= "test-secret-for-vitest-only";
 process.env.DEMO_LOGIN_EMAIL ||= "demo@parakhata.local";
 process.env.DEMO_LOGIN_PASSWORD ||= "test-password-123";
+// Real routes (Phase 2A) run against a throwaway local file DB, never network.
+process.env.TURSO_DATABASE_URL = `file:${join(mkdtempSync(join(tmpdir(), "parakhata-apistubs-")), "test.db")}`;
+
+beforeAll(async () => {
+  await runMigrations();
+  await seedDatabase();
+}, 120_000);
 const EMAIL = process.env.DEMO_LOGIN_EMAIL;
 const PASSWORD = process.env.DEMO_LOGIN_PASSWORD;
 
@@ -276,5 +289,59 @@ describe("stub memory-event polling", () => {
     const body = await bodyAs<MemoryEvent>(res);
     expect(body.status).toBe("failed");
     expect(body.lastError).toBeTruthy();
+  });
+});
+
+describe("real routes cross-shop isolation (Phase 2A)", () => {
+  function authedAs(shopId: string, url: string, init: NextInit = {}): NextRequest {
+    const headers = new Headers(init.headers);
+    headers.set("cookie", `${SESSION_COOKIE_NAME}=${createSessionValue(shopId)}`);
+    return new NextRequest(url, { ...init, headers });
+  }
+
+  it("shop 1 session requesting shop 2 customer returns 404", async () => {
+    const res = await customerProfile(authed("http://localhost/api/customers/C101"), {
+      params: Promise.resolve({ id: "C101" }),
+    });
+    expect(res.status).toBe(404);
+    expectErrorShape(await bodyAs<ApiErrorBody>(res));
+  });
+
+  it("shop 2 session requesting shop 1 customers (Rahul C001, Priya C002) returns 404", async () => {
+    for (const id of ["C001", "C002"]) {
+      const res = await customerProfile(authedAs("S002", `http://localhost/api/customers/${id}`), {
+        params: Promise.resolve({ id }),
+      });
+      expect(res.status).toBe(404);
+    }
+  });
+
+  it("customers list returns only the session shop's customers", async () => {
+    const shop1 = await bodyAs<{ customers: Array<{ id: string }> }>(
+      await customersList(authed("http://localhost/api/customers")),
+    );
+    expect(shop1.customers.map((c) => c.id)).toEqual(["C001", "C002", "C003", "C004"]);
+
+    const shop2 = await bodyAs<{ customers: Array<{ id: string }> }>(
+      await customersList(authedAs("S002", "http://localhost/api/customers")),
+    );
+    expect(shop2.customers.map((c) => c.id)).toEqual(["C101"]);
+  });
+
+  it("a shop id in the query string is ignored on the real profile route", async () => {
+    const res = await customerProfile(
+      authed("http://localhost/api/customers/C002?shopId=S002"),
+      { params: Promise.resolve({ id: "C002" }) },
+    );
+    expect(res.status).toBe(200);
+    const profile = await bodyAs<CustomerProfile>(res);
+    expect(profile.customer.name).toBe("Priya");
+  });
+
+  it("catalogue is scoped to the session shop", async () => {
+    const shop2 = await bodyAs<CatalogueResponse>(
+      await catalogue(authedAs("S002", "http://localhost/api/catalogue")),
+    );
+    expect(shop2.products).toHaveLength(3);
   });
 });
