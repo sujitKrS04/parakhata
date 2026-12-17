@@ -333,6 +333,7 @@ describe("T10: reminder and daily", () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as ReminderResponse;
     expect(body.text).toContain("Rs 450");
+    expect(body.amountPaise).toBe(45000);
   }, 300_000);
 
   it("wrong amount from the model falls back to the fixed template with the ledger due", async () => {
@@ -425,6 +426,37 @@ describe("promises, memory view, forget", () => {
       await sleep(5000);
     }
   }, 600_000);
+
+  it("promise idempotency: repeated key returns the original promise and creates nothing new", async () => {
+    const shopId = await setupGateShop("promdup", false);
+    const payload = {
+      customerId: "C001",
+      kind: "payment",
+      amountPaise: 10000,
+      dueDate: todayLocal(),
+      idempotencyKey: "prom-dup-1",
+    };
+    const first = await promisesHandler(
+      authedAs(shopId, "http://localhost/api/promises", postJson(payload)),
+    );
+    expect(first.status).toBe(200);
+    const firstBody = (await first.json()) as CreatePromiseResponse;
+    expect(firstBody.memoryEventId).toBe(`mem_${firstBody.promise.id}_promise`);
+
+    const second = await promisesHandler(
+      authedAs(shopId, "http://localhost/api/promises", postJson(payload)),
+    );
+    expect(second.status).toBe(200);
+    const secondBody = (await second.json()) as CreatePromiseResponse;
+    expect(secondBody.promise.id).toBe(firstBody.promise.id);
+    expect(secondBody.memoryEventId).toBe(firstBody.memoryEventId);
+
+    const rows = await query<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM promises WHERE shop_id = ? AND idempotency_key = 'prom-dup-1'",
+      [shopId],
+    );
+    expect(Number(rows[0]?.n)).toBe(1);
+  }, 300_000);
 
   it("memory view for Rahul returns real recalled text", async () => {
     const res = await memoryHandler(authedAs("S001", "http://localhost/api/customers/C001/memory"), {

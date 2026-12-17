@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS promises (
     CHECK (kind IN ('delivery', 'payment')),
   amount_paise INTEGER CHECK (amount_paise IS NULL OR amount_paise > 0),
   order_id TEXT REFERENCES orders(id),
+  idempotency_key TEXT,
   created_at TEXT NOT NULL,
   FOREIGN KEY (shop_id, customer_id) REFERENCES customers(shop_id, id)
 );
@@ -129,5 +130,6 @@ CREATE INDEX IF NOT EXISTS idx_orders_shop_customer ON orders(shop_id, customer_
 CREATE INDEX IF NOT EXISTS idx_order_items_shop_order ON order_items(shop_id, order_id);
 CREATE INDEX IF NOT EXISTS idx_payments_shop_customer ON payments(shop_id, customer_id);
 CREATE INDEX IF NOT EXISTS idx_promises_shop_customer ON promises(shop_id, customer_id, status, due_date);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_promises_idempotency_key ON promises(idempotency_key);
 CREATE INDEX IF NOT EXISTS idx_drafts_shop_customer ON drafts(shop_id, customer_id);
 CREATE INDEX IF NOT EXISTS idx_memory_events_shop_customer ON memory_events(shop_id, customer_id, status);

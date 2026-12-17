@@ -246,6 +246,8 @@ export interface CreatePromiseRequest {
   orderId?: string;
   /** Optional free text; otherwise derived from kind, amount and order. */
   text?: string;
+  /** Replaying the same key returns the original promise and creates nothing new. */
+  idempotencyKey?: string;
 }
 
 export interface DeliverOrderResponse {
@@ -257,10 +259,14 @@ export interface DeliverOrderResponse {
 
 export interface CreatePromiseResponse {
   promise: PromiseItem;
+  /** Memory event id for this promise save; poll it for the save status. */
+  memoryEventId: string;
 }
 
 export interface ReminderResponse {
   text: string;
+  /** Exact ledger due (paise) the text was verified against. */
+  amountPaise: number;
 }
 
 // --------------------------------------------------------------------- daily

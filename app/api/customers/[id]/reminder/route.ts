@@ -74,7 +74,7 @@ export async function GET(
       text = numbersOk ? drafted : fallbackText(customer.name, duePaise);
       if (!numbersOk) {
         console.error(
-          `[reminder] model draft rejected (amounts=${amounts.join(",") || "none"} ledgerDue=${duePaise}) shop=${shopId} customer=${id}`,
+          `[reminder] model draft rejected (amount mismatch) shop=${shopId} customer=${id}`,
         );
       }
     } catch (err) {
@@ -100,7 +100,7 @@ export async function GET(
       text = fallbackText(customer.name, duePaise);
     }
 
-    const body: ReminderResponse = { text };
+    const body: ReminderResponse = { text, amountPaise: duePaise };
     return NextResponse.json(body);
   } catch (err) {
     console.error(

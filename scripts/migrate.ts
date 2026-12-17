@@ -34,6 +34,10 @@ export async function runMigrations(): Promise<void> {
     "amount_paise INTEGER CHECK (amount_paise IS NULL OR amount_paise > 0)",
   );
   await ensureColumn("promises", "order_id", "order_id TEXT REFERENCES orders(id)");
+  await ensureColumn("promises", "idempotency_key", "idempotency_key TEXT");
+  await getDb().executeMultiple(
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_promises_idempotency_key ON promises(idempotency_key);",
+  );
 }
 
 const isMain =
