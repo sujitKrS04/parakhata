@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "skills": {
+    "wensity-typography": {
+      "version": "0.3.0",
+      "tier": "free",
+      "targets": {
+        "agents": {
+          "files": {
+            "SKILL.md": "a4be09f8b27a15075533bdf2d6a687e1c0a235fadc31aac2a7c246a67b791135"
+          }
+        }
+      },
+      "installedAt": "2026-12-17T14:34:22.391Z",
+      "updatedAt": "2026-12-17T14:34:22.391Z"
+    },
+    "wensity-ui-copy": {
+      "version": "0.3.0",
+      "tier": "free",
+      "targets": {
+        "agents": {
+          "files": {
+            "SKILL.md": "1e93dec98612998fd0166b8773eb1a66fa34f106f35c7da779dbeb589f803b5f"
+          }
+        }
+      },
+      "installedAt": "2026-12-17T14:34:22.393Z",
+      "updatedAt": "2026-12-17T14:34:22.393Z"
+    }
+  }
+}

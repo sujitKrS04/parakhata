@@ -1,0 +1,14 @@
+{
+  "mcp": {
+    "servers": {
+      "wensity": {
+        "type": "local",
+        "command": [
+          "npx",
+          "-y",
+          "@wensity/mcp@0.1.2"
+        ]
+      }
+    }
+  }
+}
