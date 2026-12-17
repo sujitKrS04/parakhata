@@ -9,7 +9,7 @@
 | G5 | Same shop, two customers: recall/context with own and other customer's cues never contain the other customer's name or items | 1 |
 | T1 | Draft handler always calls recall before the LLM (spy) | 3 |
 | T2 | Empty recall -> asks shopkeeper; recall error -> error state; neither reads Turso history | 3 |
-| T3 | Gemini output failing schema or with unknown catalogue item is rejected | 3 |
+| T3 | Model output failing schema or with unknown catalogue item is rejected | 3 |
 | T4 | Confirm commits order + memory_event in one transaction; Geniffy failure leaves status failed, retry works | 3 |
 | T5 | Rs 900 order, Rs 450 paid => due Rs 450; extra Rs 200 => Rs 250 | 4 |
 | T6 | Duplicate payment (same idempotency key) counted once | 4 |

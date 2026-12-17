@@ -7,7 +7,7 @@
  * 2. recall() (briefing), then contextFor() for the most recent confirmed
  *    order with every item/quantity/unit plus current due. Either failing
  *    -> "error" with requestId. Nothing found -> "empty".
- * 3. Gemini (lib/ai.ts) extracts recalled items vs new changes from the
+ * 3. The model (lib/ai.ts) extracts recalled items vs new changes from the
  *    recalled text only. Code verifies recalled items against that text,
  *    applies catalogue prices and computes totals. Conflicts, unverifiable
  *    recalled items, or a recalled due that disagrees with the Turso ledger
@@ -159,7 +159,7 @@ export async function POST(request: NextRequest) {
     }));
     const productById = new Map(products.map((p) => [p.id, p]));
 
-    // 3. Gemini extraction, then code-side verification and pricing.
+    // 3. Model extraction, then code-side verification and pricing.
     let draft: DraftResponse["draft"];
     try {
       const ai = await draftOrder({
@@ -232,6 +232,20 @@ export async function POST(request: NextRequest) {
         };
       }
     } catch (err) {
+      if (err instanceof AiDraftError && (err.kind === "rate_limited" || err.kind === "timeout")) {
+        console.error(
+          `[drafts] model unavailable shop=${shopId} customer=${customerId} kind=${err.kind} requestId=${err.requestId ?? "-"}: ${err.message}`,
+        );
+        const body: DraftResponse = {
+          draftId,
+          recall: {
+            status: "error",
+            ...(err.requestId ? { requestId: err.requestId } : {}),
+          },
+          ledger,
+        };
+        return NextResponse.json(body);
+      }
       if (err instanceof AiDraftError) {
         console.error(`[drafts] AI draft rejected shop=${shopId} customer=${customerId}: ${err.message}`);
         draft = {

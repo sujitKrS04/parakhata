@@ -1,17 +1,31 @@
 /**
- * Gemini draft extraction (Phase 3). The model only separates recalled items
+ * Groq draft extraction (Phase 3). The model only separates recalled items
  * from newly requested changes; code applies changes, checks the recalled
  * items against the recalled text and catalogue, and recomputes all prices.
- * Model output that fails JSON/schema/catalogue validation is rejected by
- * throwing AiDraftError. Server-only (GEMINI_API_KEY).
+ * Structured outputs run in strict mode (JSON schema, all fields required,
+ * no extra properties, no streaming or tools), and the zod validation below
+ * still runs on every response. Output that fails validation is rejected by
+ * throwing AiDraftError. Server-only (GROQ_API_KEY).
  */
 import { z } from "zod";
 import type { Product } from "./types";
 
+export type AiDraftErrorKind =
+  | "rate_limited"
+  | "timeout"
+  | "unavailable"
+  | "invalid_output"
+  | "not_configured";
+
 export class AiDraftError extends Error {
-  constructor(message: string) {
+  readonly kind: AiDraftErrorKind;
+  readonly requestId?: string;
+
+  constructor(message: string, opts?: { kind?: AiDraftErrorKind; requestId?: string }) {
     super(message);
     this.name = "AiDraftError";
+    this.kind = opts?.kind ?? "invalid_output";
+    if (opts?.requestId) this.requestId = opts.requestId;
   }
 }
 
@@ -29,6 +43,42 @@ const aiOutputSchema = z.object({
   changes: z.array(aiChangeSchema),
   clarification: z.string().nullable(),
 });
+
+const RESPONSE_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["recalledItems", "changes", "clarification"],
+  properties: {
+    recalledItems: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["productId", "quantity"],
+        properties: {
+          productId: { type: "string" },
+          quantity: { type: "number" },
+        },
+      },
+    },
+    changes: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["productId", "quantity", "operation"],
+        properties: {
+          productId: { type: "string" },
+          quantity: { type: "number" },
+          operation: { type: "string", enum: ["add", "set", "remove"] },
+        },
+      },
+    },
+    clarification: { anyOf: [{ type: "string" }, { type: "null" }] },
+  },
+} as const;
+
+const REQUEST_TIMEOUT_MS = 30_000;
 
 export interface AiDraftItemInput {
   productId: string;
@@ -52,11 +102,11 @@ export async function draftOrder(args: {
   recalledText: string;
   catalogue: Product[];
 }): Promise<AiDraftResult> {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const apiKey = process.env.GROQ_API_KEY?.trim();
   if (!apiKey) {
-    throw new AiDraftError("Gemini is not configured");
+    throw new AiDraftError("Groq is not configured", { kind: "not_configured" });
   }
-  const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.1-flash-lite";
+  const model = process.env.GROQ_MODEL?.trim() || "openai/gpt-oss-120b";
   const catalogueById = new Map(args.catalogue.map((p) => [p.id, p]));
 
   const catalogueText = args.catalogue
@@ -76,8 +126,6 @@ export async function draftOrder(args: {
     "",
     `Catalogue (quantity is in packs of the pack size):\n${catalogueText}`,
     "",
-    "Return only JSON with this shape:",
-    '{"recalledItems":[{"productId":"P001","quantity":6}],"changes":[{"productId":"P002","quantity":2,"operation":"add"}],"clarification":null}',
     "Rules:",
     "- recalledItems: items from the most recent confirmed order in the memory notes, only items actually supported by those notes.",
     "- changes: only what this message asks to change or add. Use operation add (increase quantity), set (replace quantity), or remove (drop the item). For a brand new order with no recalled items, put the requested items in changes with operation set.",
@@ -87,51 +135,99 @@ export async function draftOrder(args: {
     "- clarification is null when the order is clear.",
   ].join("\n");
 
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, REQUEST_TIMEOUT_MS);
+
   let response: Response;
   try {
-    response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-goog-api-key": apiKey,
-        },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0, responseMimeType: "application/json" },
-        }),
+    response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${apiKey}`,
+        "content-type": "application/json",
       },
+      body: JSON.stringify({
+        model,
+        temperature: 0,
+        messages: [{ role: "user", content: prompt }],
+        response_format: {
+          type: "json_schema",
+          json_schema: {
+            name: "draft_order",
+            strict: true,
+            schema: RESPONSE_SCHEMA,
+          },
+        },
+      }),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (timedOut || (err instanceof Error && err.name === "AbortError")) {
+      throw new AiDraftError(`Groq request timed out after ${REQUEST_TIMEOUT_MS / 1000}s`, {
+        kind: "timeout",
+      });
+    }
+    throw new AiDraftError(
+      `Groq request failed: ${err instanceof Error ? err.message : String(err)}`,
+      { kind: "unavailable" },
     );
-  } catch {
-    throw new AiDraftError("Gemini request failed");
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const requestId = response.headers.get("x-request-id") ?? undefined;
+
+  if (response.status === 429) {
+    throw new AiDraftError(
+      `Groq rate limited (429)${requestId ? ` requestId=${requestId}` : ""}`,
+      { kind: "rate_limited", requestId },
+    );
   }
   if (!response.ok) {
-    throw new AiDraftError(`Gemini request failed (${response.status})`);
+    throw new AiDraftError(
+      `Groq request failed (${response.status})${requestId ? ` requestId=${requestId}` : ""}`,
+      { kind: "unavailable", requestId },
+    );
   }
 
   const payload: unknown = await response.json().catch(() => null);
   const text = extractText(payload);
   if (!text) {
-    throw new AiDraftError("Gemini returned no text");
+    throw new AiDraftError("Groq returned no content", {
+      kind: "invalid_output",
+      requestId,
+    });
   }
 
   let parsedJson: unknown;
   try {
     parsedJson = JSON.parse(text);
   } catch {
-    throw new AiDraftError("Gemini returned invalid JSON");
+    throw new AiDraftError("Groq returned invalid JSON", {
+      kind: "invalid_output",
+      requestId,
+    });
   }
 
   const parsed = aiOutputSchema.safeParse(parsedJson);
   if (!parsed.success) {
-    throw new AiDraftError("Gemini output failed schema validation");
+    throw new AiDraftError("Groq output failed schema validation", {
+      kind: "invalid_output",
+      requestId,
+    });
   }
   const output = parsed.data;
 
   for (const entry of [...output.recalledItems, ...output.changes]) {
     if (!catalogueById.has(entry.productId)) {
-      throw new AiDraftError(`Gemini returned unknown product "${entry.productId}"`);
+      throw new AiDraftError(`Groq returned unknown product "${entry.productId}"`, {
+        kind: "invalid_output",
+        requestId,
+      });
     }
   }
 
@@ -161,18 +257,11 @@ export async function draftOrder(args: {
 
 function extractText(payload: unknown): string | null {
   if (typeof payload !== "object" || payload === null) return null;
-  const candidates = (payload as { candidates?: unknown }).candidates;
-  if (!Array.isArray(candidates)) return null;
-  const first = candidates[0] as { content?: { parts?: unknown } } | undefined;
-  const parts = first?.content?.parts;
-  if (!Array.isArray(parts)) return null;
-  const text = parts
-    .map((part) =>
-      typeof part === "object" && part !== null && "text" in part
-        ? String((part as { text?: unknown }).text ?? "")
-        : "",
-    )
-    .join("")
-    .trim();
+  const choices = (payload as { choices?: unknown }).choices;
+  if (!Array.isArray(choices)) return null;
+  const first = choices[0] as { message?: { content?: unknown } } | undefined;
+  const content = first?.message?.content;
+  if (typeof content !== "string") return null;
+  const text = content.trim();
   return text.length > 0 ? text : null;
 }

@@ -1,7 +1,7 @@
 /**
  * Phase 3 pipeline tests (T1-T4 + syncing + double-confirm).
  * Real Geniffy memory (throwaway gate shops, cleaned in afterAll) and a
- * throwaway local Turso file DB. Gemini is stubbed at fetch; Geniffy calls
+ * throwaway local Turso file DB. Groq is stubbed at fetch; Geniffy calls
  * pass through to the real SDK via lib/memory with spy wrappers.
  * Note: tests using shop S001 read the seeded memory from db:seed-memory;
  * the T1/T2/T3 flow tests below use their own gate shop instead.
@@ -91,7 +91,7 @@ loadEnvFile(".env.local");
 loadEnvFile(".env");
 
 process.env.SESSION_SECRET ||= "test-secret-for-vitest-only";
-process.env.GEMINI_API_KEY ||= "test-gemini-key";
+process.env.GROQ_API_KEY ||= "test-groq-key";
 process.env.TURSO_DATABASE_URL = `file:${join(mkdtempSync(join(tmpdir(), "parakhata-drafts-")), "test.db")}`;
 
 type NextInit = NonNullable<ConstructorParameters<typeof NextRequest>[1]>;
@@ -111,7 +111,7 @@ function postJson(body: unknown): NextInit {
 }
 
 const realFetch = globalThis.fetch;
-const defaultGemini = () =>
+const defaultModelResponse = () =>
   JSON.stringify({
     recalledItems: [
       { productId: "P001", quantity: 6 },
@@ -121,7 +121,7 @@ const defaultGemini = () =>
     changes: [],
     clarification: null,
   });
-let geminiResponder: () => string = defaultGemini;
+let modelResponder: () => string = defaultModelResponse;
 
 async function runAfterCallbacks(): Promise<void> {
   const callbacks = hoisted.afterCallbacks.splice(0);
@@ -229,11 +229,11 @@ beforeAll(async () => {
   await seedDatabase();
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    if (url.includes("generativelanguage.googleapis.com")) {
-      hoisted.order.push("gemini");
+    if (url.includes("api.groq.com")) {
+      hoisted.order.push("llm");
       return new Response(
         JSON.stringify({
-          candidates: [{ content: { parts: [{ text: geminiResponder() }] } }],
+          choices: [{ message: { content: modelResponder() } }],
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       );
@@ -259,7 +259,7 @@ beforeAll(async () => {
 }, 900_000);
 
 beforeEach(() => {
-  geminiResponder = defaultGemini;
+  modelResponder = defaultModelResponse;
   hoisted.order.length = 0;
   hoisted.afterCallbacks.length = 0;
 });
@@ -297,14 +297,14 @@ describe("drafts pipeline", () => {
     expect(body.ledger.duePaise).toBe(45000);
     const iRecall = hoisted.order.indexOf("recall");
     const iContext = hoisted.order.indexOf("contextFor");
-    const iGemini = hoisted.order.indexOf("gemini");
+    const iModel = hoisted.order.indexOf("llm");
     expect(iRecall).toBeGreaterThanOrEqual(0);
     expect(iContext).toBeGreaterThan(iRecall);
-    expect(iGemini).toBeGreaterThan(iContext);
+    expect(iModel).toBeGreaterThan(iContext);
   }, 300_000);
 
   it("repeat with change: plus 2 kg atta -> atta 5, rice 6, oil 2", async () => {
-    geminiResponder = () =>
+    modelResponder = () =>
       JSON.stringify({
         recalledItems: [
           { productId: "P001", quantity: 6 },
@@ -352,8 +352,8 @@ describe("drafts pipeline", () => {
     expect(body.ledger.duePaise).toBe(45000);
   }, 300_000);
 
-  it("T3: invalid Gemini JSON is rejected into a clarification with no items", async () => {
-    geminiResponder = () => "this is not json";
+  it("T3: invalid model JSON is rejected into a clarification with no items", async () => {
+    modelResponder = () => "this is not json";
     const res = await draftsHandler(
       authedAs(t1Shop, "http://localhost/api/drafts", postJson({ customerId: "C001", message: "same as last time" })),
     );
@@ -364,8 +364,8 @@ describe("drafts pipeline", () => {
     expect(body.draft?.clarification).toBeTruthy();
   }, 300_000);
 
-  it("T3: unknown catalogue product from Gemini is rejected into a clarification", async () => {
-    geminiResponder = () =>
+  it("T3: unknown catalogue product from the model is rejected into a clarification", async () => {
+    modelResponder = () =>
       JSON.stringify({
         recalledItems: [{ productId: "P999", quantity: 1 }],
         changes: [],
