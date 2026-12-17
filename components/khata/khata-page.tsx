@@ -88,7 +88,7 @@ export function KhataPage() {
   }
 
   function handlePaymentSuccess(payment: CreatePaymentResponse) {
-    setPaymentEventId(`mem_${payment.paymentId}_snapshot`);
+    setPaymentEventId(payment.memoryEventId);
     toastManager.add({
       title: "Payment recorded",
       description: `${formatPaise(payment.amountPaise)} received from ${payCustomer?.name ?? "customer"}.`,

@@ -13,7 +13,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Money } from "@/components/ui/money";
 import {
   RecalledMemoryCard,
-  type RecalledMemoryLine,
+  splitRecalledText,
 } from "@/components/ui/recalled-memory-card";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { cn } from "@/components/utils";
@@ -32,33 +32,6 @@ type Phase =
   | { kind: "result" };
 
 type ResultKind = "found" | "empty" | "syncing" | "error" | "clarification" | "pricechange";
-
-/**
- * Split recalled text into readable lines without rewriting it: existing
- * line breaks and bullet lines become rows, overlong lines split at
- * sentence boundaries, words unchanged.
- */
-function toRecalledLines(text: string): RecalledMemoryLine[] {
-  const out: RecalledMemoryLine[] = [];
-  for (const raw of text.split(/\n+/)) {
-    const cleaned = raw.trim().replace(/^[-•]\s*/, "");
-    if (!cleaned) continue;
-    const date = cleaned.match(/\[(\d{4}-\d{2}-\d{2})\]/)?.[1] ?? "";
-    const body = cleaned.replace(/^\[\d{4}-\d{2}-\d{2}\]\s*/, "");
-    const pieces =
-      body.length > 220 ? body.split(/(?<=[.!?])\s+(?=[A-Z0-9"])/) : [body];
-    for (const [index, piece] of pieces.entries()) {
-      const trimmed = piece.trim();
-      if (!trimmed) continue;
-      out.push({
-        date: index === 0 ? date : "",
-        text: trimmed,
-        sourceTag: out.length === 0 ? "Memory" : undefined,
-      });
-    }
-  }
-  return out;
-}
 
 function resultKindOf(response: DraftResponse): ResultKind {
   if (response.recall.status === "error") return "error";
@@ -313,7 +286,7 @@ export function Inbox() {
                     {response.recall.text ? (
                       <RecalledMemoryCard
                         heading={`Recalled from memory: ${selected.name}`}
-                        lines={toRecalledLines(response.recall.text)}
+                        lines={splitRecalledText(response.recall.text)}
                       />
                     ) : null}
 

@@ -13,6 +13,33 @@ export interface RecalledMemoryLine {
 }
 
 /**
+ * Split recalled text into readable lines without rewriting it: existing
+ * line breaks and bullet lines become rows, overlong lines split at
+ * sentence boundaries, words unchanged.
+ */
+export function splitRecalledText(text: string): RecalledMemoryLine[] {
+  const out: RecalledMemoryLine[] = [];
+  for (const raw of text.split(/\n+/)) {
+    const cleaned = raw.trim().replace(/^[-•]\s*/, "");
+    if (!cleaned) continue;
+    const date = cleaned.match(/\[(\d{4}-\d{2}-\d{2})\]/)?.[1] ?? "";
+    const body = cleaned.replace(/^\[\d{4}-\d{2}-\d{2}\]\s*/, "");
+    const pieces =
+      body.length > 220 ? body.split(/(?<=[.!?])\s+(?=[A-Z0-9"])/) : [body];
+    for (const [index, piece] of pieces.entries()) {
+      const trimmed = piece.trim();
+      if (!trimmed) continue;
+      out.push({
+        date: index === 0 ? date : "",
+        text: trimmed,
+        sourceTag: out.length === 0 ? "Memory" : undefined,
+      });
+    }
+  }
+  return out;
+}
+
+/**
  * "Recalled from memory" card. Lines unfold like a folded slip when the
  * card appears; skipped under reduced motion.
  */

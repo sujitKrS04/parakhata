@@ -7,6 +7,8 @@ import { motion, useReducedMotion } from "framer-motion";
 import { ApiError, apiFetch } from "@/components/api";
 import { MemoryPoll } from "@/components/inbox/memory-poll";
 import { RecordPaymentDialog } from "@/components/payments/record-payment-dialog";
+import { PromiseDialog } from "@/components/promises/promise-dialog";
+import { ReminderDrawer } from "@/components/reminders/reminder-drawer";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -14,7 +16,11 @@ import { LedgerHeader, LedgerRow } from "@/components/ui/ledger-row";
 import { Money, formatPaise } from "@/components/ui/money";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useToastManager } from "@/components/ui/toast";
-import type { CreatePaymentResponse, CustomerProfile } from "@/lib/types";
+import type {
+  CreatePaymentResponse,
+  CustomerProfile,
+  PromiseItem,
+} from "@/lib/types";
 
 /** Hand-stamped PAID mark. Rendered only from the server ledger due, never from typed input. */
 function PaidStamp() {
@@ -40,6 +46,9 @@ export function CustomerProfileView({ customerId }: { customerId: string }) {
   const [paymentDialogOpen, setPaymentDialogOpen] = useState(false);
   const [paymentKey, setPaymentKey] = useState<string | null>(null);
   const [paymentEventId, setPaymentEventId] = useState<string | null>(null);
+  const [reminderOpen, setReminderOpen] = useState(false);
+  const [promiseDialogOpen, setPromiseDialogOpen] = useState(false);
+  const [promiseKey, setPromiseKey] = useState<string | null>(null);
   const toastManager = useToastManager();
 
   const loadProfile = useCallback(async () => {
@@ -144,10 +153,25 @@ export function CustomerProfileView({ customerId }: { customerId: string }) {
   }
 
   function handlePaymentSuccess(payment: CreatePaymentResponse) {
-    setPaymentEventId(`mem_${payment.paymentId}_snapshot`);
+    setPaymentEventId(payment.memoryEventId);
     toastManager.add({
       title: "Payment recorded",
       description: `${formatPaise(payment.amountPaise)} received from ${customer.name}.`,
+      type: "success",
+    });
+    void loadProfile();
+  }
+
+  function openPromiseDialog() {
+    setPromiseKey(crypto.randomUUID());
+    setPromiseDialogOpen(true);
+  }
+
+  function handlePromiseSuccess(promise: PromiseItem) {
+    setPaymentEventId(`mem_${promise.id}_promise`);
+    toastManager.add({
+      title: "Promise saved",
+      description: promise.text,
       type: "success",
     });
     void loadProfile();
@@ -178,8 +202,23 @@ export function CustomerProfileView({ customerId }: { customerId: string }) {
             {balance.duePaise <= 0 ? (
               <PaidStamp />
             ) : (
-              <Button onClick={openPaymentDialog}>Record payment</Button>
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button onClick={openPaymentDialog}>Record payment</Button>
+                <Button variant="soft" onClick={() => setReminderOpen(true)}>
+                  Reminder
+                </Button>
+                <Button variant="ghost" onClick={openPromiseDialog}>
+                  Add promise
+                </Button>
+              </div>
             )}
+            {balance.duePaise <= 0 ? (
+              <div className="mt-2">
+                <Button variant="soft" size="sm" onClick={openPromiseDialog}>
+                  Add promise
+                </Button>
+              </div>
+            ) : null}
             <p className="mt-1 text-caption tabular-nums text-ink/70">
               Orders <Money paise={balance.totalOrdersPaise} animate={false} /> · Paid{" "}
               <Money paise={balance.totalPaymentsPaise} animate={false} />
@@ -345,6 +384,26 @@ export function CustomerProfileView({ customerId }: { customerId: string }) {
           open={paymentDialogOpen}
           onOpenChange={setPaymentDialogOpen}
           onSuccess={handlePaymentSuccess}
+        />
+      ) : null}
+
+      {reminderOpen ? (
+        <ReminderDrawer
+          customer={{ id: customer.id, name: customer.name }}
+          duePaise={balance.duePaise}
+          open={reminderOpen}
+          onOpenChange={setReminderOpen}
+        />
+      ) : null}
+
+      {promiseKey ? (
+        <PromiseDialog
+          key={promiseKey}
+          customers={[{ id: customer.id, name: customer.name }]}
+          preselectedCustomerId={customer.id}
+          open={promiseDialogOpen}
+          onOpenChange={setPromiseDialogOpen}
+          onSuccess={handlePromiseSuccess}
         />
       ) : null}
     </div>

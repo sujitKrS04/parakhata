@@ -3,12 +3,14 @@ import type { ApiErrorBody } from "@/lib/types";
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
+  readonly requestId?: string;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, requestId?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    if (requestId) this.requestId = requestId;
   }
 }
 
@@ -26,6 +28,7 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
       res.status,
       err?.code ?? "request_failed",
       err?.message ?? "The request could not be completed.",
+      err?.requestId,
     );
   }
   return data as T;
