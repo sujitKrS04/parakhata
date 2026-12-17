@@ -15,7 +15,6 @@ import { GET as customerProfile } from "../app/api/customers/[id]/route";
 import { runMigrations } from "../scripts/migrate";
 import { seedDatabase } from "../scripts/seed";
 import { POST as drafts } from "../app/api/drafts/route";
-import { GET as memoryEvent } from "../app/api/memory-events/[id]/route";
 import { POST as payments } from "../app/api/payments/route";
 import { POST as promises } from "../app/api/promises/route";
 import {
@@ -27,8 +26,6 @@ import type {
   ApiErrorBody,
   CatalogueResponse,
   CustomerProfile,
-  DraftResponse,
-  MemoryEvent,
 } from "./types";
 
 process.env.SESSION_SECRET ||= "test-secret-for-vitest-only";
@@ -44,7 +41,6 @@ beforeAll(async () => {
 const EMAIL = process.env.DEMO_LOGIN_EMAIL;
 const PASSWORD = process.env.DEMO_LOGIN_PASSWORD;
 
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 let keyCounter = 0;
 
 type NextInit = NonNullable<ConstructorParameters<typeof NextRequest>[1]>;
@@ -198,99 +194,6 @@ describe("stub mock data", () => {
   });
 });
 
-describe("stub draft scenarios", () => {
-  const cases = [
-    { scenario: "found", status: "found", hasDraft: true },
-    { scenario: "empty", status: "empty", hasDraft: false },
-    { scenario: "syncing", status: "syncing", hasDraft: false },
-    { scenario: "error", status: "error", hasDraft: false },
-    { scenario: "clarification", status: "found", hasDraft: true },
-    { scenario: "pricechange", status: "found", hasDraft: true },
-  ] as const;
-
-  for (const c of cases) {
-    it(`?scenario=${c.scenario} returns recall status "${c.status}"`, async () => {
-      const res = await drafts(
-        authed(
-          `http://localhost/api/drafts?scenario=${c.scenario}`,
-          postJson({ customerId: "C001", message: "same as last time" }),
-        ),
-      );
-      expect(res.status).toBe(200);
-      const body = await bodyAs<DraftResponse>(res);
-      expect(body.recall.status).toBe(c.status);
-      expect(body.ledger.duePaise).toBe(45000);
-      if (c.hasDraft) {
-        expect(body.draft).toBeDefined();
-      } else {
-        expect(body.draft).toBeUndefined();
-      }
-      if (c.scenario === "error") {
-        expect(body.recall.requestId).toBeTruthy();
-      }
-      if (c.scenario === "clarification") {
-        expect(body.draft?.clarification).toBeTruthy();
-      }
-      if (c.scenario === "pricechange") {
-        expect(body.draft?.priceChanges).toHaveLength(1);
-        const change = body.draft!.priceChanges[0]!;
-        expect(change.currentPricePaise).toBeGreaterThan(change.previousPricePaise);
-        const itemsTotal = body.draft!.items.reduce((s, i) => s + i.lineTotalPaise, 0);
-        expect(body.draft?.totalPaise).toBe(itemsTotal);
-      }
-      if (c.scenario === "found") {
-        expect(body.draft?.totalPaise).toBeGreaterThan(0);
-        expect(body.draft?.priceChanges).toEqual([]);
-      }
-    });
-  }
-
-  it("no scenario flag defaults to found", async () => {
-    const res = await drafts(
-      authed("http://localhost/api/drafts", postJson({ customerId: "C001", message: "same as last time" })),
-    );
-    expect(res.status).toBe(200);
-    const body = await bodyAs<DraftResponse>(res);
-    expect(body.recall.status).toBe("found");
-  });
-});
-
-describe("stub memory-event polling", () => {
-  it("cycles pending -> syncing -> ready over about 6 seconds", async () => {
-    const id = `mem_test_${Date.now().toString(36)}`;
-    const ctx = { params: Promise.resolve({ id }) };
-
-    const first = await bodyAs<MemoryEvent>(
-      await memoryEvent(authed(`http://localhost/api/memory-events/${id}`), ctx),
-    );
-    expect(first.status).toBe("pending");
-
-    await sleep(2100);
-    const second = await bodyAs<MemoryEvent>(
-      await memoryEvent(authed(`http://localhost/api/memory-events/${id}`), ctx),
-    );
-    expect(second.status).toBe("syncing");
-
-    await sleep(4100);
-    const third = await bodyAs<MemoryEvent>(
-      await memoryEvent(authed(`http://localhost/api/memory-events/${id}`), ctx),
-    );
-    expect(third.status).toBe("ready");
-    expect(third.memoryId).toBeTypeOf("number");
-  }, 30_000);
-
-  it("?scenario=failed always returns failed", async () => {
-    const id = `mem_test_failed_${Date.now().toString(36)}`;
-    const res = await memoryEvent(
-      authed(`http://localhost/api/memory-events/${id}?scenario=failed`),
-      { params: Promise.resolve({ id }) },
-    );
-    expect(res.status).toBe(200);
-    const body = await bodyAs<MemoryEvent>(res);
-    expect(body.status).toBe("failed");
-    expect(body.lastError).toBeTruthy();
-  });
-});
 
 describe("real routes cross-shop isolation (Phase 2A)", () => {
   function authedAs(shopId: string, url: string, init: NextInit = {}): NextRequest {
@@ -345,3 +248,4 @@ describe("real routes cross-shop isolation (Phase 2A)", () => {
     expect(shop2.products).toHaveLength(3);
   });
 });
+

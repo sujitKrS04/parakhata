@@ -192,8 +192,11 @@ describe.skipIf(!hasKey)("Geniffy gates G1-G5 + prefix (real API)", () => {
     await waitLearned(g3Shop, "C003", corrected.sourceId);
 
     const text = await pollRecallUntil(g3Shop, "C003", "How much does Meena owe?", "250");
-    expect(text).toContain("250");
-    expect(text).not.toContain("450");
+    // Briefings may narrate the correction history ("earlier Rs 450 was wrong")
+    // and learned facts use past tense ("owed Rs 250"); the current claim must
+    // be Rs 250, never "owes/owed Rs 450" as the current amount.
+    expect(text).toMatch(/(owes|owed) Rs 250/);
+    expect(text).not.toMatch(/(owes|owed) Rs 450/);
   }, 420_000);
 
   it("G4: forget removes a customer, then the whole shop", async () => {

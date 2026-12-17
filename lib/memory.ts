@@ -178,6 +178,22 @@ export async function correct(
   }
 }
 
+/** One non-blocking status check for a source (no waiting for learning). */
+export async function sourceStatus(
+  shopId: string,
+  customerId: string,
+  sourceId: string,
+): Promise<MemorySourceStatus> {
+  const mem = memFor(shopId, customerId);
+  try {
+    const source = await mem.sources.get(sourceId);
+    return source.status;
+  } catch (err) {
+    logError("sourceStatus", shopId, customerId, err);
+    throw err;
+  }
+}
+
 /** Wait until a source is learned (or failed/timed out); returns its true status. */
 export async function waitForSource(
   shopId: string,
