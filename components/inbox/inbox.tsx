@@ -6,12 +6,15 @@ import { ApiError, apiFetch } from "@/components/api";
 import { CustomerPicker } from "@/components/inbox/customer-picker";
 import { DraftTable } from "@/components/inbox/draft-table";
 import { MemoryPoll } from "@/components/inbox/memory-poll";
-import { MessageComposer, type DraftScenario } from "@/components/inbox/message-composer";
+import { MessageComposer } from "@/components/inbox/message-composer";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Money } from "@/components/ui/money";
-import { RecalledMemoryCard } from "@/components/ui/recalled-memory-card";
+import {
+  RecalledMemoryCard,
+  type RecalledMemoryLine,
+} from "@/components/ui/recalled-memory-card";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { cn } from "@/components/utils";
 import type {
@@ -30,6 +33,33 @@ type Phase =
 
 type ResultKind = "found" | "empty" | "syncing" | "error" | "clarification" | "pricechange";
 
+/**
+ * Split recalled text into readable lines without rewriting it: existing
+ * line breaks and bullet lines become rows, overlong lines split at
+ * sentence boundaries, words unchanged.
+ */
+function toRecalledLines(text: string): RecalledMemoryLine[] {
+  const out: RecalledMemoryLine[] = [];
+  for (const raw of text.split(/\n+/)) {
+    const cleaned = raw.trim().replace(/^[-•]\s*/, "");
+    if (!cleaned) continue;
+    const date = cleaned.match(/\[(\d{4}-\d{2}-\d{2})\]/)?.[1] ?? "";
+    const body = cleaned.replace(/^\[\d{4}-\d{2}-\d{2}\]\s*/, "");
+    const pieces =
+      body.length > 220 ? body.split(/(?<=[.!?])\s+(?=[A-Z0-9"])/) : [body];
+    for (const [index, piece] of pieces.entries()) {
+      const trimmed = piece.trim();
+      if (!trimmed) continue;
+      out.push({
+        date: index === 0 ? date : "",
+        text: trimmed,
+        sourceTag: out.length === 0 ? "Memory" : undefined,
+      });
+    }
+  }
+  return out;
+}
+
 function resultKindOf(response: DraftResponse): ResultKind {
   if (response.recall.status === "error") return "error";
   if (response.recall.status === "empty") return "empty";
@@ -46,8 +76,6 @@ export function Inbox() {
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
-  const [scenario, setScenario] = useState<DraftScenario>("found");
-  const [memorySaveFails, setMemorySaveFails] = useState(false);
 
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [response, setResponse] = useState<DraftResponse | null>(null);
@@ -126,7 +154,7 @@ export function Inbox() {
       setConfirmError(null);
       setConfirmed(null);
       try {
-        const data = await apiFetch<DraftResponse>(`/api/drafts?scenario=${scenario}`, {
+        const data = await apiFetch<DraftResponse>("/api/drafts", {
           method: "POST",
           body: JSON.stringify({ customerId: selectedId, message: trimmed }),
         });
@@ -145,7 +173,7 @@ export function Inbox() {
         });
       }
     },
-    [selectedId, scenario],
+    [selectedId],
   );
 
   const handleQuantityChange = useCallback((index: number, quantity: number) => {
@@ -190,7 +218,6 @@ export function Inbox() {
 
   const resultKind = response ? resultKindOf(response) : null;
   const orderTotal = items.reduce((sum, i) => sum + i.lineTotalPaise, 0);
-  const recallDate = response?.recall.text?.match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? "";
 
   return (
     <div className="space-y-6">
@@ -243,10 +270,6 @@ export function Inbox() {
               <MessageComposer
                 message={message}
                 onMessageChange={setMessage}
-                scenario={scenario}
-                onScenarioChange={setScenario}
-                memorySaveFails={memorySaveFails}
-                onMemorySaveFailsChange={setMemorySaveFails}
                 sending={phase.kind === "loading"}
                 canSend
                 onSend={(text) => void sendDraft(text)}
@@ -290,7 +313,7 @@ export function Inbox() {
                     {response.recall.text ? (
                       <RecalledMemoryCard
                         heading={`Recalled from memory: ${selected.name}`}
-                        lines={[{ date: recallDate, text: response.recall.text, sourceTag: "Memory" }]}
+                        lines={toRecalledLines(response.recall.text)}
                       />
                     ) : null}
 
@@ -310,6 +333,9 @@ export function Inbox() {
                             Memory for {selected.name} is still being saved. Check again in a little while, or type
                             today&apos;s order now.
                           </p>
+                          <Button variant="soft" onClick={() => void sendDraft(message)}>
+                            Try again
+                          </Button>
                         </CardContent>
                       </Card>
                     ) : null}
@@ -364,13 +390,12 @@ export function Inbox() {
                           <h3 className="font-display text-heading font-semibold text-ink">Order confirmed</h3>
                           <p className="text-caption text-ink/70">Order {confirmed.orderId}</p>
                           <MemoryPoll
-                            key={`${confirmed.memoryEventId}-${memorySaveFails ? "failed" : "live"}`}
+                            key={confirmed.memoryEventId}
                             memoryEventId={confirmed.memoryEventId}
-                            failScenario={memorySaveFails}
                           />
                         </CardContent>
                       </Card>
-                    ) : response.draft && items.length > 0 ? (
+                    ) : response.draft && items.length > 0 && !response.draft.clarification ? (
                       <div className="space-y-3">
                         <DraftTable
                           items={items}
@@ -403,10 +428,10 @@ export function Inbox() {
                       </div>
                     ) : null}
 
-                    {resultKind === "clarification" && response.draft && items.length === 0 ? (
+                    {resultKind === "clarification" && response.draft?.clarification ? (
                       <p className="text-body text-ink/70">
-                        No items are drafted yet. Clear up the question above, then adjust the message and create
-                        the draft again.
+                        Answer this in the message box above, then create the draft again. Confirming is paused
+                        until the order is clear.
                       </p>
                     ) : null}
                   </>

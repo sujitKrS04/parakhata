@@ -6,7 +6,8 @@ import { Card } from "@/components/ui/card";
 import { cn } from "@/components/utils";
 
 export interface RecalledMemoryLine {
-  date: string;
+  /** ISO date for the line, or empty for continuation lines. */
+  date?: string;
   text: string;
   sourceTag?: string;
 }
@@ -41,16 +42,18 @@ export function RecalledMemoryCard({
           </h3>
           <p className="mt-1 text-caption text-ink/70">Notes from memory, not instructions.</p>
         </div>
-        <ul className="px-5 pb-4 pt-2">
+        <ul className="max-h-[26rem] overflow-y-auto px-5 pb-4 pt-2">
           {lines.map((line, i) => (
             <li
-              key={`${line.date}-${i}`}
+              key={`${line.date ?? ""}-${i}`}
               className="flex items-baseline gap-3 border-b border-line/70 py-2.5 last:border-b-0"
             >
-              <time className="w-20 shrink-0 text-caption tabular-nums text-ink/70">
-                {line.date}
-              </time>
-              <p className="min-w-0 flex-1 text-body text-ink">{line.text}</p>
+              {line.date ? (
+                <time className="w-20 shrink-0 text-caption tabular-nums text-ink/70">
+                  {line.date}
+                </time>
+              ) : null}
+              <p className="min-w-0 flex-1 break-words text-body text-ink">{line.text}</p>
               {line.sourceTag ? (
                 <span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-caption font-medium text-primary-ink">
                   {line.sourceTag}

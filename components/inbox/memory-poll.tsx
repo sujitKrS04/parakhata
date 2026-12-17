@@ -16,10 +16,8 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
  */
 export function MemoryPoll({
   memoryEventId,
-  failScenario,
 }: {
   memoryEventId: string;
-  failScenario: boolean;
 }) {
   const [event, setEvent] = useState<MemoryEvent | null>(null);
   const [cycle, setCycle] = useState(0);
@@ -38,9 +36,8 @@ export function MemoryPoll({
         if (cancelledRef.current) return;
         attempt += 1;
         try {
-          const query = failScenario ? "?scenario=failed" : "";
           const next = await apiFetch<MemoryEvent>(
-            `/api/memory-events/${encodeURIComponent(memoryEventId)}${query}`,
+            `/api/memory-events/${encodeURIComponent(memoryEventId)}`,
           );
           if (cancelledRef.current) return;
           setEvent(next);
@@ -58,7 +55,7 @@ export function MemoryPoll({
     return () => {
       cancelledRef.current = true;
     };
-  }, [memoryEventId, failScenario, cycle]);
+  }, [memoryEventId, cycle]);
 
   const handleRetry = useCallback(async () => {
     setRetrying(true);
